@@ -1,0 +1,2 @@
+C:\Users\Admin\AppData\Local\Programs\Python\Python312\Lib\site-packages\pydicom\valuerep.py:440: UserWarning: The value length (19) exceeds the maximum length of 16 allowed for VR SH.
+  warn_and_log(msg)

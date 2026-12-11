@@ -1,106 +1,66 @@
-# Orthanc Active PACS (`orthanc-active`)
+# Project 2 — Orthanc Active PACS (`orthanc-active/`)
 
-Standalone **Active / Hot-Tier Orthanc PACS** server configured for fast uncompressed clinical reading, Modality Worklist (MWL) broadcasting, Stone Web Viewer & OHIF zero-footprint viewing, and bidirectional RIS synchronization.
-
----
-
-## Connection & Service Summary
-
-| Setting | Value |
-| :--- | :--- |
-| **Container Name** | `orthanc-active` |
-| **Image** | `orthancteam/orthanc:latest` |
-| **DICOM AET** | `ORTHANC_ACTIVE` |
-| **DICOM Port** | `4242` |
-| **HTTP / UI / DICOMweb Port** | `8042` |
-| **Storage Compression** | `false` (uncompressed hot-tier reading) |
-| **Archive Peer (`OrthancPeers`)** | `archive` -> `http://host.docker.internal:8043` |
-| **Archive DICOM Modality** | `ORTHANC_ARCHIVE` -> `host.docker.internal:4243` |
-| **RIS Webhook Target** | `http://host.docker.internal:3000/api/pacs/webhook` |
-
-> **Embedded SQLite Database Note:** Orthanc stores its internal DICOM index and metadata in an embedded SQLite database inside `./orthanc-storage/index` (mapped to `/var/lib/orthanc/db` inside the container) alongside the DICOM files—no external PostgreSQL server is required.
+Hot-tier **pure-Python Orthanc-compatible PACS server** (no Docker required) using embedded SQLite (`./orthanc-storage/index.sqlite3`), uncompressed DICOM storage (`StorageCompression: false`), real DICOM TCP listener (`C-ECHO`, `C-STORE`, `C-FIND` MWL), Orthanc REST & DICOMweb APIs, `STABLE_STUDY` webhooks to the RIS Portal, and a built-in Explorer UI + interactive HTML5 Canvas DICOM Slice Viewer.
 
 ---
 
-## Viewer & API URLs
+## Quick Start (No Docker Required)
 
-| Interface | URL |
-| :--- | :--- |
-| **Orthanc Explorer 2 (Default UI)** | `http://localhost:8042/ui/app/` |
-| **Stone Web Viewer** | `http://localhost:8042/stone-webviewer/index.html?study=<StudyInstanceUID>` |
-| **OHIF Viewer** | `http://localhost:8042/ohif/viewer?StudyInstanceUIDs=<StudyInstanceUID>` |
-| **DICOMweb Root (STOW / QIDO / WADO)** | `http://localhost:8042/dicom-web/` |
-| **RIS Study Status Hook** | `http://localhost:8042/ris-sync/study-status/<AccessionNumber>` |
-| **RIS Worklist Push Hook** | `http://localhost:8042/ris-sync/worklist` (`POST` / `DELETE /<AccessionNumber>`) |
+1. **Install Python dependencies (once):**
+   ```powershell
+   python -m pip install -r orthanc-active/scripts/requirements.txt
+   ```
+2. **Start Orthanc Active (`HTTP :8042`, `DICOM :4242`, AET `ORTHANC_ACTIVE`):**
+   ```powershell
+   python orthanc-active/scripts/orthanc_server.py
+   ```
+3. **Seed synthetic Active studies (29 studies) & Modality Worklist `.wl` files (12 entries):**
+   ```powershell
+   python orthanc-active/scripts/seed_synthetic_pacs.py --seed-studies --seed-mwl
+   ```
+4. **Verify DICOM networking & MWL (`C-ECHO` + `C-FIND`):**
+   ```powershell
+   python orthanc-active/scripts/seed_synthetic_pacs.py --echo --find-mwl
+   ```
+
+> **Persistence:** Orthanc Active's embedded SQLite index (`orthanc-active/orthanc-storage/index.sqlite3`) and stored `.dcm` files persist across restarts.
 
 ---
 
-## Credentials Table (`RegisteredUsers`)
+## Web UI & Endpoints
 
-All 5 accounts match the credential parity matrix across the RIS and Archive PACS:
-
-| Username | Password | Intended Role |
+| Endpoint | URL / Path | Description |
 | :--- | :--- | :--- |
-| `admin` | `Admin@123` | System / PACS Administrator |
-| `radiologist` | `Radio@123` | Diagnostic Radiologist |
-| `doctor` | `Doctor@123` | Referring / Attending Physician |
-| `technologist` | `Tech@123` | Imaging Technologist |
-| `ris_service` | `RisSync@123` | RIS-to-PACS & Peer-to-Peer Sync Service |
+| **PACS Explorer UI** | `http://localhost:8042/ui/app/` | Browse studies, inspect storage stats, launch viewer, trigger Peer move to Archive, inspect `.wl` MWL queue |
+| **Stone Canvas Viewer** | `http://localhost:8042/stone-webviewer/index.html?study=<StudyInstanceUID>` | Interactive dark-room slice viewer (scroll, cine, W/L presets, invert, zoom, DICOM tags) |
+| **OHIF Canvas Viewer** | `http://localhost:8042/ohif/viewer?StudyInstanceUIDs=<StudyInstanceUID>` | Alias route to the Canvas DICOM slice viewer |
+| **DICOMweb Root** | `http://localhost:8042/dicom-web` | Supports `STOW-RS` (`POST /dicom-web/studies`) and `QIDO-RS` (`GET /dicom-web/studies`) |
+| **RIS Study Status** | `GET http://localhost:8042/ris-sync/study-status/<AccessionNumber>` | Returns availability, slice count, and direct viewer URLs |
+| **RIS MWL Sync** | `POST http://localhost:8042/ris-sync/worklist` | Generates `.wl` DICOM worklist file in `orthanc-active/worklists/` |
 
 ---
 
-## Quick Start (Standalone)
+## Configured Users (`config/orthanc.json`)
 
-### 1. Start Orthanc Active
-```powershell
-cd orthanc-active
-docker compose up -d
-docker compose logs -f orthanc-active
-```
-
-Verify the compose configuration offline at any time:
-```powershell
-docker compose -f docker-compose.yml config
-```
-
-### 2. Install Python Seeder Dependencies
-```powershell
-python -m pip install -r scripts/requirements.txt
-```
-
-### 3. Dry-Run Split Verification (Works Offline)
-Preview the deterministic split (`10 ARCHIVE`, `29 ACTIVE`, `12 MWL` from `../radiology_orders_synthetic_data_2.xlsx`) without a running Orthanc container:
-```powershell
-python scripts/seed_synthetic_pacs.py --dry-run
-```
-
-### 4. Seed MWL Worklists & Active Studies
-```powershell
-# Generate .wl Modality Worklist files in ./worklists/ (12 Scheduled / In Progress orders)
-python scripts/seed_synthetic_pacs.py --seed-mwl
-
-# Seed the 29 Active studies via STOW-RS (default --split active)
-python scripts/seed_synthetic_pacs.py --seed-studies
-```
-
-Optional split flags:
-- `--split active` (default): seeds the 29 Active-tier studies.
-- `--split archive`: seeds only the 10 earliest `Completed` + `Final` studies.
-- `--split all`: seeds all 39 `Completed` + `In Progress` studies.
-- `--transport cstore`: uploads via DICOM `C-STORE` instead of `STOW-RS`.
+| Username | Password | Role / Purpose |
+| :--- | :--- | :--- |
+| `admin` | `Admin@123` | Full PACS & RIS administrator |
+| `radiologist` | `Radio@123` | Diagnostic radiologist |
+| `doctor` | `Doctor@123` | Ordering / referring physician |
+| `technologist` | `Tech@123` | Imaging technologist |
+| `ris_service` | `RisSync@123` | Service account for RIS ↔ PACS & Peer transfers |
 
 ---
 
-## Verification Commands
+## Verification Guide
 
-```powershell
-# 1. Verify DICOM C-ECHO to ORTHANC_ACTIVE on port 4242
-python scripts/seed_synthetic_pacs.py --echo
-
-# 2. Query Modality Worklist (C-FIND)
-python scripts/seed_synthetic_pacs.py --find-mwl
-
-# 3. Query Orthanc REST API / RIS study-status hook
-curl.exe -u ris_service:RisSync@123 http://localhost:8042/system
-curl.exe -u ris_service:RisSync@123 http://localhost:8042/ris-sync/study-status/ACC-20261210-001
-```
+1. **Dry-run Excel split inspection (offline):**
+   ```powershell
+   python orthanc-active/scripts/seed_synthetic_pacs.py --dry-run
+   ```
+2. **Test REST `/system` and `/ris-sync/study-status/{accession}`:**
+   ```powershell
+   curl.exe -u ris_service:RisSync@123 http://localhost:8042/system
+   curl.exe -u ris_service:RisSync@123 http://localhost:8042/ris-sync/study-status/ACC-20261210-001
+   ```
+3. **Inspect seeded studies in the browser:** Open `http://localhost:8042/ui/app/`, sign in with `admin` / `Admin@123` (or `radiologist` / `Radio@123`), and click **Stone Viewer** on any study.

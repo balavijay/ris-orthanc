@@ -1,0 +1,1 @@
+[Orthanc Active PACS] Tier=ACTIVE | AET=ORTHANC_ACTIVE | DICOM=0.0.0.0:4242 | HTTP=http://127.0.0.1:8042/ui/app/ | Compression=OFF

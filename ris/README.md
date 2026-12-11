@@ -1,6 +1,6 @@
 # RIS Clinical Portal (`ris/`)
 
-Next.js 15 (App Router, TypeScript, Tailwind CSS) Radiology Information System backed by local SQLite (`ris/data/ris.db` via `better-sqlite3` in WAL mode) and integrated with **Orthanc Active** (`:8042`) and **Orthanc Archive** (`:8043`).
+Next.js 15 (App Router, TypeScript, Tailwind CSS) Radiology Information System backed by local SQLite (`ris/data/ris.db` via `better-sqlite3` in WAL mode) and integrated with the pure-Python **Orthanc Active** (`:8042`) and **Orthanc Archive** (`:8043`) PACS servers.
 
 ---
 
@@ -69,7 +69,7 @@ Defined in [`src/lib/schema.ts`](src/lib/schema.ts):
 | `technologist` | `Tech@123` | `TECHNOLOGIST` | Alex Rivera, RT(R)(MR) | `TECH-802` | Imaging Operations |
 | `admin` | `Admin@123` | `ADMIN` | Sarah Jenkins | `ADM-001` | RIS / PACS Administration |
 
-*(Orthanc PACS servers also share these 4 accounts plus `ris_service` / `RisSync@123` for server-to-server integration.)*
+*(Both Python Orthanc PACS servers share these 4 accounts plus `ris_service` / `RisSync@123` for server-to-server integration.)*
 
 ---
 
@@ -78,10 +78,10 @@ Defined in [`src/lib/schema.ts`](src/lib/schema.ts):
 - **`/login`** — Clinical sign-in with 1-click quick-fill persona cards
 - **`/dashboard`** — 6 KPI cards, Orthanc Active/Archive live health, modality & facility breakdowns, recent audit/webhook feed
 - **`/patients`** — Searchable patient directory with allergy/interpreter badges, registration modal (`DOCTOR`/`ADMIN`), and longitudinal history drawer
-- **`/orders`** — Multi-filter order table, 76-field 7-section clinical inspection modal, New Order drawer with CPT presets & live MWL push (`DOCTOR`/`ADMIN`), Stone/OHIF launch, and Archive/Restore actions (`ADMIN`/`RADIOLOGIST`)
+- **`/orders`** — Multi-filter order table, 76-field 7-section clinical inspection modal, New Order drawer with CPT presets & live MWL push (`DOCTOR`/`ADMIN`), Stone/OHIF viewer launch, and Archive/Restore actions (`ADMIN`/`RADIOLOGIST`)
 - **`/worklist`** — Modality Worklist queue filtered by Modality & Station AE Title, safety screening checklist, **Start Exam** & **Complete Exam** workflow (`TECHNOLOGIST`/`ADMIN`)
-- **`/reports`** — Radiologist reading worklist (`Pending`/`Preliminary`/`Final`/`Critical`), structured report editor with modality templates, critical finding flag, digital sign-off (`RADIOLOGIST`/`ADMIN`), Stone/OHIF launch, and Archive/Restore
-- **`/pacs`** — Dual-tier PACS & Archive Manager with live Orthanc health, tier filter, live Orthanc study lookup, Stone/OHIF/OE2 links, Verified Move controls (`ADMIN`/`RADIOLOGIST`), and PACS/Webhook audit table
+- **`/reports`** — Radiologist reading worklist (`Pending`/`Preliminary`/`Final`/`Critical`), structured report editor with modality templates, critical finding flag, digital sign-off (`RADIOLOGIST`/`ADMIN`), Stone/OHIF viewer launch, and Archive/Restore
+- **`/pacs`** — Dual-tier PACS & Archive Manager with live Orthanc health, tier filter, live Orthanc study lookup, Stone/OHIF/Explorer links, Verified Move controls (`ADMIN`/`RADIOLOGIST`), and PACS/Webhook audit table
 - **`/admin`** — Admin-only user directory & creation, encounter/authorization editor, and full audit log viewer
 
 ---
@@ -109,7 +109,7 @@ All routes except `/api/auth/login`, `/api/auth/logout`, and `/api/pacs/webhook`
 | `/api/pacs/studies` | `GET` | Any authenticated | List orders filtered by PACS tier (`ACTIVE`, `ARCHIVE`, `NONE`) |
 | `/api/pacs/study-status/[accession]` | `GET` | Any authenticated | Live study availability & instance count across both Orthanc servers |
 | `/api/pacs/transfer` | `POST` | `ADMIN`, `RADIOLOGIST` | Verified Move (`ACTIVE <-> ARCHIVE`); returns `503` if Orthanc is offline |
-| `/api/pacs/webhook` | `POST` | Internal Orthanc callback | Receives `STABLE_STUDY` webhooks from Orthanc Active/Archive & updates SQLite |
+| `/api/pacs/webhook` | `POST` | Internal PACS callback | Receives `STABLE_STUDY` webhooks from Orthanc Active/Archive & updates SQLite |
 
 ---
 
@@ -118,6 +118,6 @@ All routes except `/api/auth/login`, `/api/auth/logout`, and `/api/pacs/webhook`
 Handled in [`src/lib/pacs-client.ts`](src/lib/pacs-client.ts):
 
 1. **MWL Push on Order Create/Schedule:** Calls `POST http://localhost:8042/ris-sync/worklist` with Basic Auth (`ris_service:RisSync@123`). Orthanc Active writes `{AccessionNumber}.wl` into `orthanc-active/worklists/`. If Orthanc Active is offline, the order is still saved in SQLite and `mwlSync.offline = true` is returned gracefully.
-2. **Webhook Sync (`POST /api/pacs/webhook`):** When a study stabilizes in Orthanc Active or Archive, `orthanc_hooks.py` sends `STABLE_STUDY` with `accessionNumber`, `studyInstanceUID`, `tier`, and `instanceCount`. RIS updates `pacs_tier`, `pacs_instance_count`, `pacs_last_synced_at`, and records an `ORTHANC_WEBHOOK_STABLE_STUDY` entry in `audit_logs`.
+2. **Webhook Sync (`POST /api/pacs/webhook`):** When a study stabilizes in Orthanc Active or Archive, `orthanc_server.py` sends `STABLE_STUDY` with `accessionNumber`, `studyInstanceUID`, `tier`, and `instanceCount`. RIS updates `pacs_tier`, `pacs_instance_count`, `pacs_last_synced_at`, and records an `ORTHANC_WEBHOOK_STABLE_STUDY` entry in `audit_logs`.
 3. **Verified Move (`POST /api/pacs/transfer`):** Executes `POST /peers/{target}/store` (`Synchronous: true`) on the source Orthanc, verifies destination `instanceCount >= sourceInstanceCount` via `/tools/find` and `GET /studies/{id}`, deletes the source study only after verification succeeds, updates SQLite, and logs `PACS_VERIFIED_MOVE`.
-4. **Zero-Footprint Viewers:** Generates direct Stone Web Viewer (`/stone-webviewer/index.html?study=...`), OHIF (`/ohif/viewer?StudyInstanceUIDs=...`), and Orthanc Explorer 2 (`/ui/app/#/studies/...`) links targeting `:8042` (`ACTIVE`) or `:8043` (`ARCHIVE`).
+4. **Built-In Web DICOM Viewers:** Generates direct Viewer links (`/stone-webviewer/index.html?study=...`, `/ohif/viewer?StudyInstanceUIDs=...`, and `/ui/app/#/studies/...`) targeting `:8042` (`ACTIVE`) or `:8043` (`ARCHIVE`).

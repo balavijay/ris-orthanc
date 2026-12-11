@@ -10,7 +10,7 @@ even in minimal Python environments without third-party dependencies.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
 import os
 from pathlib import Path
@@ -95,7 +95,9 @@ def excel_serial_to_datetime(value) -> datetime:
     if value is None or value == "":
         return datetime(2026, 12, 10, 9, 0, 0)
     if isinstance(value, datetime):
-        return value
+        return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+    if isinstance(value, date):
+        return datetime(value.year, value.month, value.day)
     text = str(value).strip()
     try:
         serial = float(text)
@@ -107,6 +109,21 @@ def excel_serial_to_datetime(value) -> datetime:
             except ValueError:
                 continue
         return datetime(2026, 12, 10, 9, 0, 0)
+
+
+def _order_datetime_sort_key(value) -> float:
+    if value is None or value == "":
+        return 0.0
+    if isinstance(value, datetime):
+        dt_naive = value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+        return (dt_naive - datetime(1899, 12, 30)).total_seconds() / 86400.0
+    if isinstance(value, date):
+        return (datetime(value.year, value.month, value.day) - datetime(1899, 12, 30)).total_seconds() / 86400.0
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        dt = excel_serial_to_datetime(value)
+        return (dt - datetime(1899, 12, 30)).total_seconds() / 86400.0
 
 
 def excel_serial_to_dicom_date(value) -> str:
@@ -202,11 +219,7 @@ def load_orders(xlsx_path: Path) -> tuple[list[dict], str]:
 
 
 def _order_sort_key(order: dict) -> tuple[float, str]:
-    raw_dt = order.get("Order_DateTime")
-    try:
-        dt_val = float(raw_dt) if raw_dt not in (None, "") else 0.0
-    except (TypeError, ValueError):
-        dt_val = 0.0
+    dt_val = _order_datetime_sort_key(order.get("Order_DateTime"))
     return (dt_val, str(order.get("Record_ID") or ""))
 
 

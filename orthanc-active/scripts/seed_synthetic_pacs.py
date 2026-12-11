@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import io
 import os
 from pathlib import Path
@@ -99,7 +99,9 @@ def excel_serial_to_dt(value) -> datetime | None:
     if value is None or value == "":
         return None
     if isinstance(value, datetime):
-        return value
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    if isinstance(value, date):
+        return datetime(value.year, value.month, value.day, tzinfo=timezone.utc)
     try:
         serial = float(value)
         return EXCEL_EPOCH + timedelta(days=serial)
@@ -111,6 +113,24 @@ def excel_serial_to_dt(value) -> datetime | None:
             except ValueError:
                 continue
         return None
+
+
+def _order_datetime_sort_key(value) -> float:
+    if value is None or value == "":
+        return 0.0
+    if isinstance(value, datetime):
+        dt_naive = value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+        return (dt_naive - datetime(1899, 12, 30)).total_seconds() / 86400.0
+    if isinstance(value, date):
+        return (datetime(value.year, value.month, value.day) - datetime(1899, 12, 30)).total_seconds() / 86400.0
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        dt = excel_serial_to_dt(value)
+        if dt is None:
+            return 0.0
+        dt_naive = dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
+        return (dt_naive - datetime(1899, 12, 30)).total_seconds() / 86400.0
 
 
 def format_dicom_date(value) -> str:
@@ -236,7 +256,7 @@ def split_orders(records: list[dict]) -> dict[str, list[dict]]:
     ]
     final_completed.sort(
         key=lambda r: (
-            float(r.get("Order_DateTime") or 0.0),
+            _order_datetime_sort_key(r.get("Order_DateTime")),
             str(r.get("Record_ID") or ""),
         )
     )
@@ -325,7 +345,7 @@ def _generate_phantom_pixels(modality: str, slice_idx: int, total_slices: int, s
         rib_y = np.sin((y - 40) / 8.0) > 0.35
         thorax = ((x - cx) / 75.0) ** 2 + ((y - cy) / 85.0) ** 2 <= 1.0
         img[thorax & rib_y] = 2100
-        img[np.abs(x - cx) <= 10] = 2600
+        img[thorax & (np.abs(x - cx) <= 10)] = 2600
 
     # Deterministic slice-index border fiducial marker
     bar_w = min(220, 20 + (slice_idx + 1) * 20)

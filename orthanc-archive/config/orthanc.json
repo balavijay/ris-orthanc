@@ -1,15 +1,17 @@
 {
   "Name": "Orthanc Archive PACS",
-  "StorageDirectory": "/var/lib/orthanc/db",
-  "IndexDirectory": "/var/lib/orthanc/db",
+  "PacsTier": "ARCHIVE",
+  "StorageDirectory": "./orthanc-storage",
+  "IndexDirectory": "./orthanc-storage",
   "StorageCompression": true,
   "MaximumStorageSize": 0,
   "DicomAet": "ORTHANC_ARCHIVE",
-  "DicomPort": 4242,
-  "HttpPort": 8042,
+  "DicomPort": 4243,
+  "HttpPort": 8043,
   "DicomCheckCalledAet": false,
   "RemoteAccessAllowed": true,
   "AuthenticationEnabled": true,
+  "RisWebhookUrl": "http://127.0.0.1:3000/api/pacs/webhook",
   "RegisteredUsers": {
     "admin": "Admin@123",
     "radiologist": "Radio@123",
@@ -40,26 +42,24 @@
   },
   "Worklists": {
     "Enable": true,
-    "Database": "/var/lib/orthanc/worklists",
+    "Database": "./worklists",
     "FilterIssuerAet": false,
     "LimitAnswers": 0
   },
-  "PythonScript": "/etc/orthanc/orthanc_hooks.py",
-  "PythonVerbose": false,
   "DicomModalities": {
-    "DAL_MR_02": ["DAL_MR_02", "host.docker.internal", 4102],
-    "DAL_CT_ED1": ["DAL_CT_ED1", "host.docker.internal", 4103],
-    "PLN_US_01": ["PLN_US_01", "host.docker.internal", 4104],
-    "FTW_CR_PORT2": ["FTW_CR_PORT2", "host.docker.internal", 4105],
-    "DAL_MG_01": ["DAL_MG_01", "host.docker.internal", 4106],
-    "DAL_PT_01": ["DAL_PT_01", "host.docker.internal", 4107],
-    "PLN_MR_01": ["PLN_MR_01", "host.docker.internal", 4108],
-    "FTW_CT_02": ["FTW_CT_02", "host.docker.internal", 4109],
-    "ORTHANC_ACTIVE": ["ORTHANC_ACTIVE", "host.docker.internal", 4242]
+    "DAL_MR_02": ["DAL_MR_02", "127.0.0.1", 4102],
+    "DAL_CT_ED1": ["DAL_CT_ED1", "127.0.0.1", 4103],
+    "PLN_US_01": ["PLN_US_01", "127.0.0.1", 4104],
+    "FTW_CR_PORT2": ["FTW_CR_PORT2", "127.0.0.1", 4105],
+    "DAL_MG_01": ["DAL_MG_01", "127.0.0.1", 4106],
+    "DAL_PT_01": ["DAL_PT_01", "127.0.0.1", 4107],
+    "PLN_MR_01": ["PLN_MR_01", "127.0.0.1", 4108],
+    "FTW_CT_02": ["FTW_CT_02", "127.0.0.1", 4109],
+    "ORTHANC_ACTIVE": ["ORTHANC_ACTIVE", "127.0.0.1", 4242]
   },
   "OrthancPeers": {
     "active": {
-      "Url": "http://host.docker.internal:8042",
+      "Url": "http://127.0.0.1:8042",
       "Username": "ris_service",
       "Password": "RisSync@123"
     }

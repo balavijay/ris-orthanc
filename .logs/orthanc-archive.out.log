@@ -1,0 +1,1 @@
+[Orthanc Archive PACS] Tier=ARCHIVE | AET=ORTHANC_ARCHIVE | DICOM=0.0.0.0:4243 | HTTP=http://127.0.0.1:8043/ui/app/ | Compression=zlib
