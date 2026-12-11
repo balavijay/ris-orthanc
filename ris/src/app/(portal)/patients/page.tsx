@@ -1,0 +1,809 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Building2,
+  Calendar,
+  FileText,
+  Languages,
+  Mail,
+  Phone,
+  Search,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  AllergyBadge,
+  ModalityBadge,
+  OrderStatusBadge,
+  PacsTierBadge,
+  PriorityBadge,
+  ReportStatusBadge,
+  formatDate,
+  formatDateTime,
+} from '@/components/ClinicalBadges';
+import { ToastStack, type ToastMessage } from '@/components/Toast';
+import { ViewerButtons } from '@/components/ViewerButtons';
+import type { Patient, PatientDetailResponse, SessionUser } from '@/lib/types';
+
+interface PatientRow extends Patient {
+  order_count: number;
+  last_order_date: string | null;
+  latest_allergy_status: string | null;
+}
+
+export default function PatientsPage() {
+  const [patients, setPatients] = useState<PatientRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [interpreter, setInterpreter] = useState('');
+  const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
+
+  const [selectedMrn, setSelectedMrn] = useState<string | null>(null);
+  const [detail, setDetail] = useState<PatientDetailResponse | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [newPatient, setNewPatient] = useState({
+    mrn: '',
+    legal_given_name: '',
+    legal_family_name: '',
+    date_of_birth: '1985-04-12',
+    administrative_sex: 'F',
+    mobile_phone: '',
+    email: '',
+    preferred_language: 'en',
+    interpreter_required: 'N',
+    address_line1: '',
+    city: 'Dallas',
+    state_region: 'TX',
+    postal_code: '75201',
+    emergency_contact_name: '',
+    emergency_contact_relationship: '',
+    emergency_contact_phone: '',
+  });
+
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
+    const id = `${Date.now()}-${Math.random()}`;
+    setToasts((prev) => [...prev, { ...toast, id }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 5000);
+  }, []);
+
+  useEffect(() => {
+    fetch('/api/auth/me')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.user) setCurrentUser(d.user);
+      })
+      .catch(() => {});
+  }, []);
+
+  const fetchPatients = useCallback(async () => {
+    setLoading(true);
+    try {
+      const qs = new URLSearchParams();
+      if (search.trim()) qs.set('search', search.trim());
+      if (interpreter) qs.set('interpreter', interpreter);
+      const res = await fetch(`/api/patients?${qs.toString()}`, {
+        cache: 'no-store',
+      });
+      const json = await res.json();
+      if (res.ok) {
+        setPatients(json.patients || []);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [search, interpreter]);
+
+  useEffect(() => {
+    const t = setTimeout(fetchPatients, 200);
+    return () => clearTimeout(t);
+  }, [fetchPatients]);
+
+  async function openPatientDrawer(mrn: string) {
+    setSelectedMrn(mrn);
+    setDetail(null);
+    setDetailLoading(true);
+    try {
+      const res = await fetch(`/api/patients/${encodeURIComponent(mrn)}`, {
+        cache: 'no-store',
+      });
+      const json = await res.json();
+      if (res.ok) {
+        setDetail(json as PatientDetailResponse);
+      }
+    } finally {
+      setDetailLoading(false);
+    }
+  }
+
+  async function handleCreatePatient(e: React.FormEvent) {
+    e.preventDefault();
+    setCreating(true);
+    try {
+      const res = await fetch('/api/patients', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newPatient),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        pushToast({
+          type: 'error',
+          title: 'Could not register patient',
+          description: json.error || 'Request failed',
+        });
+        return;
+      }
+      pushToast({
+        type: 'success',
+        title: `Registered ${json.patient.legal_given_name} ${json.patient.legal_family_name}`,
+        description: `MRN: ${json.patient.mrn}`,
+      });
+      setCreateOpen(false);
+      setNewPatient({
+        ...newPatient,
+        mrn: '',
+        legal_given_name: '',
+        legal_family_name: '',
+        mobile_phone: '',
+        email: '',
+      });
+      fetchPatients();
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  const canCreate =
+    currentUser?.role === 'ADMIN' || currentUser?.role === 'DOCTOR';
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+            Patient Directory & Longitudinal History
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-500">
+            Search patients by MRN, legal name, or phone; inspect allergies,
+            encounters, and prior imaging
+          </p>
+        </div>
+        {canCreate && (
+          <button
+            type="button"
+            onClick={() => setCreateOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-sky-700"
+          >
+            <UserPlus className="h-4 w-4" />
+            Register Patient
+          </button>
+        )}
+      </div>
+
+      {/* Filter Bar */}
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+        <div className="relative min-w-[240px] flex-1">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search MRN, patient name, phone, or email…"
+            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-sky-600 focus:bg-white focus:outline-none"
+          />
+        </div>
+        <select
+          value={interpreter}
+          onChange={(e) => setInterpreter(e.target.value)}
+          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-sky-600 focus:outline-none"
+        >
+          <option value="">All Language Needs</option>
+          <option value="Y">Interpreter Required (Y)</option>
+          <option value="N">No Interpreter (N)</option>
+        </select>
+        <div className="text-xs font-medium text-slate-500">
+          {patients.length} patients
+        </div>
+      </div>
+
+      {/* Patients Table */}
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="overflow-x-auto">
+          <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+            <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <tr>
+                <th className="px-4 py-3">MRN</th>
+                <th className="px-4 py-3">Patient Name</th>
+                <th className="px-4 py-3">DOB / Sex</th>
+                <th className="px-4 py-3">Contact</th>
+                <th className="px-4 py-3">Safety / Allergy</th>
+                <th className="px-4 py-3">Language</th>
+                <th className="px-4 py-3">Orders</th>
+                <th className="px-4 py-3 text-right">History</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading ? (
+                <tr>
+                  <td
+                    colSpan={8}
+                    className="px-4 py-10 text-center text-sm text-slate-400"
+                  >
+                    Loading patient directory…
+                  </td>
+                </tr>
+              ) : patients.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={8}
+                    className="px-4 py-10 text-center text-sm text-slate-400"
+                  >
+                    No patients matched your search.
+                  </td>
+                </tr>
+              ) : (
+                patients.map((pt) => (
+                  <tr
+                    key={pt.mrn}
+                    onClick={() => openPatientDrawer(pt.mrn)}
+                    className="cursor-pointer transition hover:bg-sky-50/50"
+                  >
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-sky-700">
+                      {pt.mrn}
+                    </td>
+                    <td className="px-4 py-3">
+                      <p className="font-semibold text-slate-900">
+                        {pt.legal_family_name}, {pt.legal_given_name}
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        {pt.city}, {pt.state_region}
+                      </p>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-700">
+                      <p>{formatDate(pt.date_of_birth)}</p>
+                      <p className="text-slate-400">
+                        Sex: {pt.administrative_sex || '—'} ·{' '}
+                        {pt.patient_status || 'Active'}
+                      </p>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600">
+                      <p>{pt.mobile_phone || '—'}</p>
+                      <p className="max-w-[180px] truncate text-slate-400">
+                        {pt.email || ''}
+                      </p>
+                    </td>
+                    <td className="px-4 py-3">
+                      <AllergyBadge allergy={pt.latest_allergy_status} />
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-xs">
+                      <span className="font-mono uppercase text-slate-700">
+                        {pt.preferred_language || 'en'}
+                      </span>
+                      {pt.interpreter_required === 'Y' && (
+                        <span className="ml-1.5 inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 ring-1 ring-amber-300">
+                          <Languages className="h-3 w-3" />
+                          INTERPRETER
+                        </span>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-xs">
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-800">
+                        {pt.order_count}
+                      </span>
+                      {pt.last_order_date && (
+                        <p className="mt-0.5 text-[11px] text-slate-400">
+                          {formatDate(pt.last_order_date)}
+                        </p>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openPatientDrawer(pt.mrn);
+                        }}
+                        className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Inspect
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Longitudinal History Slide-Over Drawer */}
+      {selectedMrn && (
+        <div className="fixed inset-0 z-40 flex justify-end">
+          <div
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px]"
+            onClick={() => setSelectedMrn(null)}
+          />
+          <div className="relative z-50 flex h-full w-full max-w-3xl flex-col bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-900 px-6 py-4 text-white">
+              <div>
+                <p className="font-mono text-xs text-sky-300">
+                  MRN: {selectedMrn}
+                </p>
+                <h2 className="text-lg font-bold">
+                  {detail
+                    ? `${detail.patient.legal_given_name} ${detail.patient.legal_family_name}`
+                    : 'Loading Patient Record…'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedMrn(null)}
+                className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-6 overflow-y-auto p-6">
+              {detailLoading || !detail ? (
+                <p className="py-12 text-center text-sm text-slate-500">
+                  Loading longitudinal patient imaging history…
+                </p>
+              ) : (
+                <>
+                  {/* Demographics & Emergency Contact */}
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
+                      <h3 className="mb-2.5 flex items-center gap-1.5 font-bold uppercase tracking-wider text-slate-600">
+                        <Users className="h-3.5 w-3.5 text-sky-600" />
+                        Demographics & Contact
+                      </h3>
+                      <dl className="space-y-1.5 text-slate-700">
+                        <div className="flex justify-between">
+                          <dt className="text-slate-500">DOB / Sex</dt>
+                          <dd className="font-medium">
+                            {formatDate(detail.patient.date_of_birth)} ·{' '}
+                            {detail.patient.administrative_sex || '—'}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between">
+                          <dt className="text-slate-500">Phone</dt>
+                          <dd className="flex items-center gap-1 font-medium">
+                            <Phone className="h-3 w-3 text-slate-400" />
+                            {detail.patient.mobile_phone || '—'}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between">
+                          <dt className="text-slate-500">Email</dt>
+                          <dd className="flex items-center gap-1 font-medium">
+                            <Mail className="h-3 w-3 text-slate-400" />
+                            {detail.patient.email || '—'}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between">
+                          <dt className="text-slate-500">Address</dt>
+                          <dd className="text-right font-medium">
+                            {detail.patient.address_line1},{' '}
+                            {detail.patient.city}, {detail.patient.state_region}{' '}
+                            {detail.patient.postal_code}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between">
+                          <dt className="text-slate-500">Language</dt>
+                          <dd className="font-medium uppercase">
+                            {detail.patient.preferred_language || 'en'}{' '}
+                            {detail.patient.interpreter_required === 'Y'
+                              ? '(Interpreter Required)'
+                              : ''}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
+                      <h3 className="mb-2.5 flex items-center gap-1.5 font-bold uppercase tracking-wider text-slate-600">
+                        <Building2 className="h-3.5 w-3.5 text-indigo-600" />
+                        Emergency Contact & MPI
+                      </h3>
+                      <dl className="space-y-1.5 text-slate-700">
+                        <div className="flex justify-between">
+                          <dt className="text-slate-500">Contact Name</dt>
+                          <dd className="font-medium">
+                            {detail.patient.emergency_contact_name || '—'}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between">
+                          <dt className="text-slate-500">Relationship</dt>
+                          <dd className="font-medium">
+                            {detail.patient.emergency_contact_relationship ||
+                              '—'}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between">
+                          <dt className="text-slate-500">Emergency Phone</dt>
+                          <dd className="font-medium">
+                            {detail.patient.emergency_contact_phone || '—'}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between">
+                          <dt className="text-slate-500">Authority</dt>
+                          <dd className="font-mono">
+                            {detail.patient.assigning_authority || 'METRO_HOSP_MPI'}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between">
+                          <dt className="text-slate-500">Status</dt>
+                          <dd className="font-semibold text-emerald-700">
+                            {detail.patient.patient_status || 'Active'}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </div>
+
+                  {/* Encounters */}
+                  <div>
+                    <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
+                      <Calendar className="h-3.5 w-3.5 text-emerald-600" />
+                      Clinical Encounters ({detail.encounters.length})
+                    </h3>
+                    <div className="space-y-2">
+                      {detail.encounters.map((enc) => (
+                        <div
+                          key={enc.encounter_id}
+                          className="rounded-lg border border-slate-200 bg-white p-3 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <span className="font-mono font-bold text-slate-900">
+                                {enc.encounter_id}
+                              </span>
+                              <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">
+                                {enc.patient_class} · {enc.encounter_status}
+                              </span>
+                            </div>
+                            <span className="text-slate-500">
+                              {formatDateTime(enc.encounter_start)}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-slate-600">
+                            <span>
+                              Facility: <strong>{enc.facility_name}</strong> (
+                              {enc.current_location})
+                            </span>
+                            <span>
+                              Attending: {enc.attending_provider_name}
+                            </span>
+                            <span>
+                              Payer: {enc.payer_name} · Auth:{' '}
+                              <strong>{enc.authorization_status}</strong> (
+                              {enc.authorization_number || 'N/A'})
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Radiology Orders */}
+                  <div>
+                    <h3 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-slate-600">
+                      Longitudinal Imaging Orders ({detail.orders.length})
+                    </h3>
+                    <div className="space-y-2.5">
+                      {detail.orders.map((ord) => (
+                        <div
+                          key={ord.record_id}
+                          className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <ModalityBadge modality={ord.modality} />
+                                <span className="text-sm font-bold text-slate-900">
+                                  {ord.requested_procedure_description}
+                                </span>
+                                <PriorityBadge priority={ord.priority} />
+                              </div>
+                              <p className="mt-1 font-mono text-xs text-slate-500">
+                                {ord.record_id} · ACC: {ord.accession_number} ·{' '}
+                                {formatDateTime(ord.order_date_time)}
+                              </p>
+                              {ord.clinical_indication && (
+                                <p className="mt-1 text-xs text-slate-600">
+                                  Indication: {ord.clinical_indication}
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex flex-col items-end gap-1.5">
+                              <div className="flex items-center gap-1.5">
+                                <OrderStatusBadge status={ord.order_status} />
+                                <PacsTierBadge
+                                  tier={ord.pacs_tier}
+                                  instanceCount={ord.pacs_instance_count}
+                                />
+                              </div>
+                              <ViewerButtons
+                                pacsTier={ord.pacs_tier}
+                                viewerUrls={ord.viewer_urls}
+                                compact
+                              />
+                            </div>
+                          </div>
+                          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                            <AllergyBadge
+                              allergy={ord.allergy_status}
+                              contrastReaction={ord.contrast_reaction_history}
+                            />
+                            {ord.report_status && (
+                              <ReportStatusBadge
+                                status={ord.report_status}
+                                critical={ord.critical_finding_flag}
+                              />
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Radiology Reports */}
+                  <div>
+                    <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
+                      <FileText className="h-3.5 w-3.5 text-sky-600" />
+                      Diagnostic Reports ({detail.reports.length})
+                    </h3>
+                    {detail.reports.length === 0 ? (
+                      <p className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-400">
+                        No radiology reports finalized for this patient yet.
+                      </p>
+                    ) : (
+                      <div className="space-y-3">
+                        {detail.reports.map((rep) => (
+                          <div
+                            key={rep.report_id}
+                            className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono font-bold text-slate-900">
+                                  {rep.report_id}
+                                </span>
+                                <span className="font-mono text-slate-500">
+                                  ACC: {rep.accession_number}
+                                </span>
+                                <ReportStatusBadge
+                                  status={rep.report_status}
+                                  critical={rep.critical_finding_flag}
+                                />
+                              </div>
+                              <span className="text-slate-500">
+                                {rep.radiologist_name} ·{' '}
+                                {formatDateTime(rep.signed_date_time)}
+                              </span>
+                            </div>
+                            <p className="mt-2 font-semibold text-slate-800">
+                              Impression:
+                            </p>
+                            <p className="mt-0.5 whitespace-pre-wrap text-slate-700">
+                              {rep.impression || '—'}
+                            </p>
+                            <p className="mt-2 font-semibold text-slate-800">
+                              Findings:
+                            </p>
+                            <p className="mt-0.5 whitespace-pre-wrap text-slate-600">
+                              {rep.findings || '—'}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Register Patient Modal */}
+      {createOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-lg font-bold text-slate-900">
+                Register New Patient
+              </h2>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={handleCreatePatient} className="space-y-3 text-xs">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    MRN *
+                  </label>
+                  <input
+                    required
+                    value={newPatient.mrn}
+                    onChange={(e) =>
+                      setNewPatient({ ...newPatient, mrn: e.target.value })
+                    }
+                    placeholder="MRN-900123"
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Given Name *
+                  </label>
+                  <input
+                    required
+                    value={newPatient.legal_given_name}
+                    onChange={(e) =>
+                      setNewPatient({
+                        ...newPatient,
+                        legal_given_name: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Family Name *
+                  </label>
+                  <input
+                    required
+                    value={newPatient.legal_family_name}
+                    onChange={(e) =>
+                      setNewPatient({
+                        ...newPatient,
+                        legal_family_name: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    DOB
+                  </label>
+                  <input
+                    type="date"
+                    value={newPatient.date_of_birth}
+                    onChange={(e) =>
+                      setNewPatient({
+                        ...newPatient,
+                        date_of_birth: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Sex
+                  </label>
+                  <select
+                    value={newPatient.administrative_sex}
+                    onChange={(e) =>
+                      setNewPatient({
+                        ...newPatient,
+                        administrative_sex: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                  >
+                    <option value="F">F</option>
+                    <option value="M">M</option>
+                    <option value="O">O</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Language
+                  </label>
+                  <input
+                    value={newPatient.preferred_language}
+                    onChange={(e) =>
+                      setNewPatient({
+                        ...newPatient,
+                        preferred_language: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Interpreter
+                  </label>
+                  <select
+                    value={newPatient.interpreter_required}
+                    onChange={(e) =>
+                      setNewPatient({
+                        ...newPatient,
+                        interpreter_required: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                  >
+                    <option value="N">No</option>
+                    <option value="Y">Yes</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Mobile Phone
+                  </label>
+                  <input
+                    value={newPatient.mobile_phone}
+                    onChange={(e) =>
+                      setNewPatient({
+                        ...newPatient,
+                        mobile_phone: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    value={newPatient.email}
+                    onChange={(e) =>
+                      setNewPatient({ ...newPatient, email: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(false)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creating}
+                  className="rounded-lg bg-sky-600 px-4 py-2 font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
+                >
+                  {creating ? 'Saving…' : 'Register Patient'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <ToastStack
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+      />
+    </div>
+  );
+}

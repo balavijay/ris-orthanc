@@ -1,0 +1,30 @@
+services:
+  orthanc-archive:
+    image: orthancteam/orthanc:latest
+    container_name: orthanc-archive
+    ports:
+      - "4243:4242"
+      - "8043:8042"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./orthanc-storage:/var/lib/orthanc/db
+      - ./config/orthanc.json:/etc/orthanc/orthanc.json:ro
+      - ./worklists:/var/lib/orthanc/worklists
+      - ./scripts/orthanc_hooks.py:/etc/orthanc/orthanc_hooks.py:ro
+    environment:
+      - ORTHANC_EXPLORER_2_PLUGIN_ENABLED=true
+      - DICOM_WEB_PLUGIN_ENABLED=true
+      - STONE_WEB_VIEWER_PLUGIN_ENABLED=true
+      - OHIF_PLUGIN_ENABLED=true
+      - WORKLISTS_PLUGIN_ENABLED=true
+      - PYTHON_PLUGIN_ENABLED=true
+      - RIS_WEBHOOK_URL=http://host.docker.internal:3000/api/pacs/webhook
+      - PACS_TIER=ARCHIVE
+    networks:
+      - orthanc-archive-net
+    restart: unless-stopped
+
+networks:
+  orthanc-archive-net:
+    driver: bridge

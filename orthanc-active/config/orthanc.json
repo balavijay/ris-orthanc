@@ -1,0 +1,67 @@
+{
+  "Name": "Orthanc Active PACS",
+  "StorageDirectory": "/var/lib/orthanc/db",
+  "IndexDirectory": "/var/lib/orthanc/db",
+  "StorageCompression": false,
+  "MaximumStorageSize": 0,
+  "DicomAet": "ORTHANC_ACTIVE",
+  "DicomPort": 4242,
+  "HttpPort": 8042,
+  "DicomCheckCalledAet": false,
+  "RemoteAccessAllowed": true,
+  "AuthenticationEnabled": true,
+  "RegisteredUsers": {
+    "admin": "Admin@123",
+    "radiologist": "Radio@123",
+    "doctor": "Doctor@123",
+    "technologist": "Tech@123",
+    "ris_service": "RisSync@123"
+  },
+  "OrthancExplorer2": {
+    "Enable": true,
+    "IsDefaultUI": true
+  },
+  "DicomWeb": {
+    "Enable": true,
+    "Root": "/dicom-web/",
+    "EnableWado": true,
+    "WadoRoot": "/wado",
+    "Ssl": false,
+    "StudiesMetadata": "Full",
+    "SeriesMetadata": "Full"
+  },
+  "StoneWebViewer": {
+    "Enable": true
+  },
+  "OHIF": {
+    "Enable": true,
+    "DataSource": "dicom-web",
+    "UserConfiguration": {}
+  },
+  "Worklists": {
+    "Enable": true,
+    "Database": "/var/lib/orthanc/worklists",
+    "FilterIssuerAet": false,
+    "LimitAnswers": 0
+  },
+  "PythonScript": "/etc/orthanc/orthanc_hooks.py",
+  "PythonVerbose": false,
+  "DicomModalities": {
+    "DAL_MR_02": ["DAL_MR_02", "host.docker.internal", 4101],
+    "DAL_CT_ED1": ["DAL_CT_ED1", "host.docker.internal", 4102],
+    "PLN_US_01": ["PLN_US_01", "host.docker.internal", 4103],
+    "FTW_CR_PORT2": ["FTW_CR_PORT2", "host.docker.internal", 4104],
+    "DAL_MG_01": ["DAL_MG_01", "host.docker.internal", 4105],
+    "DAL_PT_01": ["DAL_PT_01", "host.docker.internal", 4106],
+    "PLN_MR_01": ["PLN_MR_01", "host.docker.internal", 4107],
+    "FTW_CT_02": ["FTW_CT_02", "host.docker.internal", 4108],
+    "ORTHANC_ARCHIVE": ["ORTHANC_ARCHIVE", "host.docker.internal", 4243]
+  },
+  "OrthancPeers": {
+    "archive": {
+      "Url": "http://host.docker.internal:8043",
+      "Username": "ris_service",
+      "Password": "RisSync@123"
+    }
+  }
+}

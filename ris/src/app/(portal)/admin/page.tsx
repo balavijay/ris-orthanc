@@ -1,0 +1,680 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Building2,
+  ClipboardCheck,
+  FileClock,
+  Lock,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import { RoleBadge, formatDateTime } from '@/components/ClinicalBadges';
+import { ToastStack, type ToastMessage } from '@/components/Toast';
+import type {
+  AuditLog,
+  Encounter,
+  PublicUser,
+  SessionUser,
+  UserRole,
+} from '@/lib/types';
+
+interface EncounterWithPatient extends Encounter {
+  patient_name: string;
+}
+
+export default function AdminPage() {
+  const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+
+  const [tab, setTab] = useState<'users' | 'encounters' | 'audit'>('users');
+  const [users, setUsers] = useState<PublicUser[]>([]);
+  const [encounters, setEncounters] = useState<EncounterWithPatient[]>([]);
+  const [logs, setLogs] = useState<AuditLog[]>([]);
+
+  const [encSearch, setEncSearch] = useState('');
+  const [editingEnc, setEditingEnc] = useState<EncounterWithPatient | null>(
+    null
+  );
+  const [authStatusInput, setAuthStatusInput] = useState('');
+  const [authNumInput, setAuthNumInput] = useState('');
+  const [encStatusInput, setEncStatusInput] = useState('');
+  const [savingEnc, setSavingEnc] = useState(false);
+
+  const [logSearch, setLogSearch] = useState('');
+  const [logTier, setLogTier] = useState('ALL');
+
+  // Create User form
+  const [userForm, setUserForm] = useState({
+    username: '',
+    password: '',
+    full_name: '',
+    role: 'DOCTOR' as UserRole,
+    provider_or_tech_id: '',
+    department: '',
+  });
+  const [creatingUser, setCreatingUser] = useState(false);
+
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
+    const id = `${Date.now()}-${Math.random()}`;
+    setToasts((prev) => [...prev, { ...toast, id }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 5000);
+  }, []);
+
+  useEffect(() => {
+    fetch('/api/auth/me')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.user) setCurrentUser(d.user);
+      })
+      .finally(() => setAuthChecked(true));
+  }, []);
+
+  const loadAdminData = useCallback(async () => {
+    if (currentUser?.role !== 'ADMIN') return;
+    const [uRes, eRes, aRes] = await Promise.all([
+      fetch('/api/users', { cache: 'no-store' }),
+      fetch(`/api/encounters?search=${encodeURIComponent(encSearch)}`, {
+        cache: 'no-store',
+      }),
+      fetch(
+        `/api/audit-logs?tier=${encodeURIComponent(logTier)}&search=${encodeURIComponent(logSearch)}&limit=150`,
+        { cache: 'no-store' }
+      ),
+    ]);
+
+    if (uRes.ok) {
+      const uj = await uRes.json();
+      setUsers(uj.users || []);
+    }
+    if (eRes.ok) {
+      const ej = await eRes.json();
+      setEncounters(ej.encounters || []);
+    }
+    if (aRes.ok) {
+      const aj = await aRes.json();
+      setLogs(aj.logs || []);
+    }
+  }, [currentUser, encSearch, logSearch, logTier]);
+
+  useEffect(() => {
+    const t = setTimeout(loadAdminData, 150);
+    return () => clearTimeout(t);
+  }, [loadAdminData]);
+
+  async function handleCreateUser(e: React.FormEvent) {
+    e.preventDefault();
+    setCreatingUser(true);
+    try {
+      const res = await fetch('/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(userForm),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        pushToast({
+          type: 'error',
+          title: 'Failed to create user',
+          description: json.error || `HTTP ${res.status}`,
+        });
+        return;
+      }
+      pushToast({
+        type: 'success',
+        title: `Created user ${json.user.username}`,
+        description: `Role: ${json.user.role}`,
+      });
+      setUserForm({
+        username: '',
+        password: '',
+        full_name: '',
+        role: 'DOCTOR',
+        provider_or_tech_id: '',
+        department: '',
+      });
+      loadAdminData();
+    } finally {
+      setCreatingUser(false);
+    }
+  }
+
+  async function handleSaveEncounter(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingEnc) return;
+    setSavingEnc(true);
+    try {
+      const res = await fetch(
+        `/api/encounters/${encodeURIComponent(editingEnc.encounter_id)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            authorization_status: authStatusInput,
+            authorization_number: authNumInput,
+            encounter_status: encStatusInput,
+          }),
+        }
+      );
+      const json = await res.json();
+      if (!res.ok) {
+        pushToast({
+          type: 'error',
+          title: 'Encounter update failed',
+          description: json.error || `HTTP ${res.status}`,
+        });
+        return;
+      }
+      pushToast({
+        type: 'success',
+        title: `Updated ${editingEnc.encounter_id}`,
+        description: `Authorization: ${authStatusInput} (${authNumInput || 'N/A'})`,
+      });
+      setEditingEnc(null);
+      loadAdminData();
+    } finally {
+      setSavingEnc(false);
+    }
+  }
+
+  if (!authChecked) {
+    return (
+      <div className="p-8 text-sm text-slate-500">
+        Verifying administrator permissions…
+      </div>
+    );
+  }
+
+  if (currentUser?.role !== 'ADMIN') {
+    return (
+      <div className="mx-auto max-w-lg rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-sm">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 text-rose-600">
+          <Lock className="h-6 w-6" />
+        </div>
+        <h1 className="mt-4 text-lg font-bold text-slate-900">
+          Administrator Access Required
+        </h1>
+        <p className="mt-1.5 text-sm text-slate-600">
+          You are currently signed in as{' '}
+          <strong>{currentUser?.full_name}</strong> ({currentUser?.role}). User
+          directory management, payer authorization overrides, and full audit
+          logs are restricted to the <strong>ADMIN</strong> role.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+            <ShieldCheck className="h-6 w-6 text-sky-600" />
+            RIS / PACS Administration & Audit
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-500">
+            Manage clinical user accounts, encounter insurance authorizations,
+            and system-wide audit trails
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={loadAdminData}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          Refresh
+        </button>
+      </div>
+
+      {/* Sub-navigation Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+        <button
+          type="button"
+          onClick={() => setTab('users')}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+            tab === 'users'
+              ? 'bg-slate-900 text-white'
+              : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <Users className="h-3.5 w-3.5" />
+          User Directory ({users.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('encounters')}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+            tab === 'encounters'
+              ? 'bg-slate-900 text-white'
+              : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <Building2 className="h-3.5 w-3.5" />
+          Encounters & Authorizations ({encounters.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('audit')}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+            tab === 'audit'
+              ? 'bg-slate-900 text-white'
+              : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <FileClock className="h-3.5 w-3.5" />
+          Full Audit Log ({logs.length})
+        </button>
+      </div>
+
+      {/* Tab 1: Users */}
+      {tab === 'users' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-8">
+            <div className="border-b border-slate-100 bg-slate-50 px-5 py-3 text-xs font-bold text-slate-700">
+              Clinical Staff Directory
+            </div>
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
+                <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Username</th>
+                    <th className="px-4 py-2.5">Full Name</th>
+                    <th className="px-4 py-2.5">Role</th>
+                    <th className="px-4 py-2.5">Staff ID</th>
+                    <th className="px-4 py-2.5">Department</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {users.map((u) => (
+                    <tr key={u.id}>
+                      <td className="px-4 py-3 font-mono font-bold text-slate-900">
+                        {u.username}
+                      </td>
+                      <td className="px-4 py-3 font-medium text-slate-800">
+                        {u.full_name}
+                      </td>
+                      <td className="px-4 py-3">
+                        <RoleBadge role={u.role} />
+                      </td>
+                      <td className="px-4 py-3 font-mono text-slate-600">
+                        {u.provider_or_tech_id || '—'}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600">
+                        {u.department || '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-4">
+            <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <UserPlus className="h-4 w-4 text-sky-600" />
+              Create Clinical User
+            </h2>
+            <form
+              onSubmit={handleCreateUser}
+              className="mt-4 space-y-3 text-xs"
+            >
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Username *
+                </label>
+                <input
+                  required
+                  value={userForm.username}
+                  onChange={(e) =>
+                    setUserForm({ ...userForm, username: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Password *
+                </label>
+                <input
+                  required
+                  type="password"
+                  value={userForm.password}
+                  onChange={(e) =>
+                    setUserForm({ ...userForm, password: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Full Name *
+                </label>
+                <input
+                  required
+                  value={userForm.full_name}
+                  onChange={(e) =>
+                    setUserForm({ ...userForm, full_name: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Role *
+                </label>
+                <select
+                  value={userForm.role}
+                  onChange={(e) =>
+                    setUserForm({
+                      ...userForm,
+                      role: e.target.value as UserRole,
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                >
+                  <option value="DOCTOR">DOCTOR</option>
+                  <option value="RADIOLOGIST">RADIOLOGIST</option>
+                  <option value="TECHNOLOGIST">TECHNOLOGIST</option>
+                  <option value="ADMIN">ADMIN</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Provider / Tech ID
+                  </label>
+                  <input
+                    value={userForm.provider_or_tech_id}
+                    onChange={(e) =>
+                      setUserForm({
+                        ...userForm,
+                        provider_or_tech_id: e.target.value,
+                      })
+                    }
+                    placeholder="e.g. RAD-902"
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Department
+                  </label>
+                  <input
+                    value={userForm.department}
+                    onChange={(e) =>
+                      setUserForm({ ...userForm, department: e.target.value })
+                    }
+                    placeholder="Radiology"
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={creatingUser}
+                className="w-full rounded-lg bg-sky-600 px-4 py-2.5 font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
+              >
+                {creatingUser ? 'Creating…' : 'Create User Account'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 2: Encounters & Authorizations */}
+      {tab === 'encounters' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            <div className="relative min-w-[240px] flex-1">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                value={encSearch}
+                onChange={(e) => setEncSearch(e.target.value)}
+                placeholder="Search encounter ID, MRN, patient, or auth number…"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs focus:border-sky-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {editingEnc && (
+            <form
+              onSubmit={handleSaveEncounter}
+              className="rounded-xl border border-sky-300 bg-sky-50/70 p-4 text-xs"
+            >
+              <div className="mb-3 flex items-center justify-between">
+                <span className="font-bold text-sky-950">
+                  Update Authorization: {editingEnc.encounter_id} (
+                  {editingEnc.patient_name})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEditingEnc(null)}
+                  className="text-slate-600 underline"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Authorization Status
+                  </label>
+                  <select
+                    value={authStatusInput}
+                    onChange={(e) => setAuthStatusInput(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                  >
+                    <option value="Approved">Approved</option>
+                    <option value="Pending">Pending</option>
+                    <option value="Denied">Denied</option>
+                    <option value="Not Required">Not Required</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Authorization Number
+                  </label>
+                  <input
+                    value={authNumInput}
+                    onChange={(e) => setAuthNumInput(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Encounter Status
+                  </label>
+                  <input
+                    value={encStatusInput}
+                    onChange={(e) => setEncStatusInput(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <button
+                    type="submit"
+                    disabled={savingEnc}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 font-semibold text-white hover:bg-sky-700"
+                  >
+                    <ClipboardCheck className="h-3.5 w-3.5" />
+                    {savingEnc ? 'Saving…' : 'Save Authorization'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
+                <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Encounter</th>
+                    <th className="px-4 py-3">Patient</th>
+                    <th className="px-4 py-3">Facility & Class</th>
+                    <th className="px-4 py-3">Payer & Plan</th>
+                    <th className="px-4 py-3">Authorization</th>
+                    <th className="px-4 py-3 text-right">Edit</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {encounters.map((enc) => (
+                    <tr key={enc.encounter_id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <p className="font-mono font-bold text-slate-900">
+                          {enc.encounter_id}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {enc.encounter_status}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3">
+                        <p className="font-semibold text-slate-900">
+                          {enc.patient_name}
+                        </p>
+                        <p className="font-mono text-[11px] text-slate-500">
+                          {enc.mrn}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">
+                        <p>{enc.facility_name}</p>
+                        <p className="text-[11px] text-slate-400">
+                          {enc.patient_class} · {enc.current_location}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">
+                        <p>{enc.payer_name}</p>
+                        <p className="text-[11px] text-slate-400">
+                          {enc.plan_name}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`rounded px-2 py-0.5 font-semibold ${
+                            enc.authorization_status === 'Approved'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : enc.authorization_status === 'Denied'
+                                ? 'bg-rose-50 text-rose-700'
+                                : 'bg-amber-50 text-amber-800'
+                          }`}
+                        >
+                          {enc.authorization_status || 'Pending'}
+                        </span>
+                        <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                          {enc.authorization_number || '—'}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingEnc(enc);
+                            setAuthStatusInput(
+                              enc.authorization_status || 'Approved'
+                            );
+                            setAuthNumInput(enc.authorization_number || '');
+                            setEncStatusInput(enc.encounter_status || 'Active');
+                          }}
+                          className="rounded-md border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          Update Auth
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 3: Full Audit Log */}
+      {tab === 'audit' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            <div className="relative min-w-[220px] flex-1">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                value={logSearch}
+                onChange={(e) => setLogSearch(e.target.value)}
+                placeholder="Search event, actor, accession, details…"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs focus:border-sky-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+            <select
+              value={logTier}
+              onChange={(e) => setLogTier(e.target.value)}
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium"
+            >
+              <option value="ALL">All Tiers</option>
+              <option value="ACTIVE">ACTIVE</option>
+              <option value="ARCHIVE">ARCHIVE</option>
+            </select>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
+                <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">ID</th>
+                    <th className="px-4 py-2.5">Event Type</th>
+                    <th className="px-4 py-2.5">Actor</th>
+                    <th className="px-4 py-2.5">Accession / Record</th>
+                    <th className="px-4 py-2.5">Tier</th>
+                    <th className="px-4 py-2.5">Details</th>
+                    <th className="px-4 py-2.5 text-right">Time</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {logs.map((l) => (
+                    <tr key={l.id}>
+                      <td className="px-4 py-2.5 font-mono text-slate-400">
+                        #{l.id}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2.5 font-mono font-bold text-slate-800">
+                        {l.event_type}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2.5 text-slate-700">
+                        {l.actor_username || 'system'}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2.5 font-mono text-slate-600">
+                        {l.accession_number || l.record_id || '—'}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2.5 font-mono text-slate-600">
+                        {l.source_tier || l.target_tier
+                          ? `${l.source_tier || '—'} → ${l.target_tier || '—'}`
+                          : '—'}
+                      </td>
+                      <td className="max-w-md truncate px-4 py-2.5 text-slate-600">
+                        {l.details || '—'}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-2.5 text-right text-slate-400">
+                        {formatDateTime(l.created_at)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ToastStack
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+      />
+    </div>
+  );
+}

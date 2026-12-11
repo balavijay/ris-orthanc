@@ -1,0 +1,152 @@
+import type Database from 'better-sqlite3';
+
+export const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL,
+  full_name TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('ADMIN', 'DOCTOR', 'TECHNOLOGIST', 'RADIOLOGIST')),
+  provider_or_tech_id TEXT,
+  department TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS patients (
+  mrn TEXT PRIMARY KEY,
+  assigning_authority TEXT,
+  identifier_type TEXT,
+  legal_family_name TEXT NOT NULL,
+  legal_given_name TEXT NOT NULL,
+  date_of_birth TEXT,
+  administrative_sex TEXT,
+  patient_status TEXT,
+  address_line1 TEXT,
+  city TEXT,
+  state_region TEXT,
+  postal_code TEXT,
+  country TEXT,
+  mobile_phone TEXT,
+  email TEXT,
+  preferred_language TEXT,
+  interpreter_required TEXT,
+  emergency_contact_name TEXT,
+  emergency_contact_relationship TEXT,
+  emergency_contact_phone TEXT
+);
+
+CREATE TABLE IF NOT EXISTS encounters (
+  encounter_id TEXT PRIMARY KEY,
+  mrn TEXT NOT NULL,
+  encounter_assigning_authority TEXT,
+  patient_class TEXT,
+  encounter_status TEXT,
+  facility_code TEXT,
+  facility_name TEXT,
+  current_location TEXT,
+  attending_provider_id TEXT,
+  attending_provider_name TEXT,
+  encounter_start TEXT,
+  payer_name TEXT,
+  member_id TEXT,
+  plan_name TEXT,
+  authorization_status TEXT,
+  authorization_number TEXT,
+  FOREIGN KEY (mrn) REFERENCES patients(mrn) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS radiology_orders (
+  record_id TEXT PRIMARY KEY,
+  mrn TEXT NOT NULL,
+  encounter_id TEXT NOT NULL,
+  allergy_status TEXT,
+  contrast_reaction_history TEXT,
+  pregnancy_screening_status TEXT,
+  accessibility_needs TEXT,
+  transport_mode TEXT,
+  placer_order_number TEXT,
+  placer_assigning_authority TEXT,
+  filler_order_number TEXT,
+  accession_number TEXT UNIQUE NOT NULL,
+  accession_issuer TEXT,
+  requested_procedure_id TEXT,
+  requested_procedure_code TEXT,
+  requested_procedure_description TEXT NOT NULL,
+  modality TEXT NOT NULL,
+  body_site TEXT,
+  laterality TEXT,
+  clinical_indication TEXT,
+  priority TEXT NOT NULL DEFAULT 'Routine',
+  order_status TEXT NOT NULL DEFAULT 'Scheduled',
+  order_date_time TEXT,
+  ordering_provider_id TEXT,
+  ordering_provider_name TEXT,
+  referring_provider_id TEXT,
+  referring_provider_name TEXT,
+  scheduled_date_time TEXT,
+  scheduled_location TEXT,
+  scheduled_station_ae_title TEXT,
+  scheduled_procedure_step_id TEXT,
+  sps_status TEXT,
+  contrast_planned TEXT,
+  protocol_name TEXT,
+  study_instance_uid TEXT,
+  performed_start_date_time TEXT,
+  performed_end_date_time TEXT,
+  technologist_id TEXT,
+  result_status TEXT,
+  source_system TEXT,
+  correlation_id TEXT,
+  last_updated_date_time TEXT,
+  data_classification TEXT,
+  pacs_tier TEXT NOT NULL DEFAULT 'NONE' CHECK (pacs_tier IN ('ACTIVE', 'ARCHIVE', 'NONE')),
+  pacs_instance_count INTEGER NOT NULL DEFAULT 0,
+  pacs_last_synced_at TEXT,
+  FOREIGN KEY (mrn) REFERENCES patients(mrn) ON DELETE CASCADE,
+  FOREIGN KEY (encounter_id) REFERENCES encounters(encounter_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS radiology_reports (
+  report_id TEXT PRIMARY KEY,
+  record_id TEXT NOT NULL,
+  accession_number TEXT NOT NULL,
+  radiologist_id TEXT,
+  radiologist_name TEXT,
+  clinical_history TEXT,
+  technique TEXT,
+  findings TEXT,
+  impression TEXT,
+  critical_finding_flag INTEGER NOT NULL DEFAULT 0,
+  report_status TEXT NOT NULL DEFAULT 'Draft' CHECK (report_status IN ('Draft', 'Preliminary', 'Final')),
+  signed_date_time TEXT,
+  FOREIGN KEY (record_id) REFERENCES radiology_orders(record_id) ON DELETE CASCADE,
+  FOREIGN KEY (accession_number) REFERENCES radiology_orders(accession_number) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_type TEXT NOT NULL,
+  actor_username TEXT,
+  record_id TEXT,
+  accession_number TEXT,
+  study_instance_uid TEXT,
+  source_tier TEXT,
+  target_tier TEXT,
+  details TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_orders_mrn ON radiology_orders(mrn);
+CREATE INDEX IF NOT EXISTS idx_orders_accession ON radiology_orders(accession_number);
+CREATE INDEX IF NOT EXISTS idx_orders_modality ON radiology_orders(modality);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON radiology_orders(order_status);
+CREATE INDEX IF NOT EXISTS idx_orders_scheduled ON radiology_orders(scheduled_date_time);
+CREATE INDEX IF NOT EXISTS idx_orders_pacs_tier ON radiology_orders(pacs_tier);
+CREATE INDEX IF NOT EXISTS idx_encounters_mrn ON encounters(mrn);
+CREATE INDEX IF NOT EXISTS idx_reports_record ON radiology_reports(record_id);
+CREATE INDEX IF NOT EXISTS idx_reports_accession ON radiology_reports(accession_number);
+`;
+
+export function ensureSchema(db: Database.Database): void {
+  db.exec(SCHEMA_SQL);
+}
