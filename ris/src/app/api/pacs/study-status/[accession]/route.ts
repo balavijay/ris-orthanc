@@ -20,7 +20,8 @@ export async function GET(
 
   const live = await queryStudyOnBothTiers(
     decodedAccession,
-    order?.study_instance_uid
+    order?.study_instance_uid,
+    order?.mrn
   );
 
   const payload: PacsStudyStatus = {

@@ -43,6 +43,11 @@ export async function POST(req: NextRequest) {
     }
 
     const ts = nowIso();
+    const effectiveTier: PacsTier =
+      order?.pacs_tier === 'ACTIVE' && targetTier === 'ARCHIVE'
+        ? 'ACTIVE'
+        : targetTier;
+
     if (order) {
       db.prepare(`
         UPDATE radiology_orders
@@ -53,7 +58,7 @@ export async function POST(req: NextRequest) {
             last_updated_date_time = ?
         WHERE record_id = ?
       `).run(
-        targetTier,
+        effectiveTier,
         instanceCount,
         instanceCount,
         studyUid,
@@ -69,8 +74,8 @@ export async function POST(req: NextRequest) {
       record_id: order?.record_id ?? null,
       accession_number: accession ?? order?.accession_number ?? null,
       study_instance_uid: studyUid ?? order?.study_instance_uid ?? null,
-      target_tier: targetTier,
-      details: `Orthanc ${targetTier} webhook (${event}): orthancStudyId=${body.orthancStudyId ?? 'n/a'}, modality=${body.modality ?? 'n/a'}, instances=${instanceCount}, matched=${Boolean(order)}`,
+      target_tier: effectiveTier,
+      details: `Orthanc ${targetTier} webhook (${event}): effectiveTier=${effectiveTier}, orthancStudyId=${body.orthancStudyId ?? 'n/a'}, modality=${body.modality ?? 'n/a'}, instances=${instanceCount}, matched=${Boolean(order)}`,
     });
 
     return NextResponse.json({

@@ -113,6 +113,29 @@ def _dicom_wildcard_match(pattern: str, value: str) -> bool:
     return re.match(regex, val, flags=re.IGNORECASE) is not None
 
 
+def _deterministic_uid_from_bytes(raw_bytes: bytes, salt: str) -> str:
+    digest = hashlib.sha256(salt.encode("utf-8") + raw_bytes).digest()
+    val = int.from_bytes(digest[:16], "big")
+    return f"2.25.{val}"
+
+
+def _validate_is_dicom(raw_bytes: bytes, ds: pydicom.Dataset) -> None:
+    if len(raw_bytes) >= 132 and raw_bytes[128:132] == b"DICM":
+        return
+    core_tags = (
+        "SOPClassUID",
+        "SOPInstanceUID",
+        "StudyInstanceUID",
+        "Modality",
+        "PixelData",
+        "Rows",
+        "Columns",
+    )
+    if any(hasattr(ds, tag) for tag in core_tags):
+        return
+    raise ValueError("File is not a valid DICOM (.dcm) dataset")
+
+
 class PacsStore:
     """Thread-safe SQLite index + filesystem DICOM storage (optionally zlib compressed)."""
 
@@ -127,6 +150,19 @@ class PacsStore:
         self.registered_users: dict[str, str] = dict(cfg.get("RegisteredUsers", {}))
         self.orthanc_peers: dict[str, dict] = dict(cfg.get("OrthancPeers", {}))
         self.webhook_url = cfg.get("RisWebhookUrl", "http://127.0.0.1:3006/api/pacs/webhook")
+        raw_webhook = (self.webhook_url or "").strip().rstrip("/")
+        if raw_webhook.endswith("/api/pacs/webhook"):
+            self.ris_base_url = raw_webhook[: -len("/api/pacs/webhook")] or "http://127.0.0.1:3006"
+        elif raw_webhook:
+            parsed_wh = urllib.parse.urlparse(raw_webhook)
+            self.ris_base_url = (
+                f"{parsed_wh.scheme}://{parsed_wh.netloc}"
+                if parsed_wh.scheme and parsed_wh.netloc
+                else "http://127.0.0.1:3006"
+            )
+        else:
+            self.ris_base_url = "http://127.0.0.1:3006"
+        self.ris_service_auth = ("ris_service", self.registered_users.get("ris_service", "RisSync@123"))
 
         self.storage_dir = resolve_project_path(cfg.get("StorageDirectory", "./orthanc-storage"), "./orthanc-storage")
         self.index_dir = resolve_project_path(cfg.get("IndexDirectory", "./orthanc-storage"), "./orthanc-storage")
@@ -273,16 +309,80 @@ class PacsStore:
         except Exception:
             pass
 
-    def store_dicom_bytes(self, raw_bytes: bytes, fire_webhook_delay: float | None = 1.2) -> dict:
+    def store_dicom_bytes(
+        self,
+        raw_bytes: bytes,
+        fire_webhook_delay: float | None = 1.2,
+        overrides: dict | None = None,
+    ) -> dict:
         ds = pydicom.dcmread(BytesIO(raw_bytes), force=True)
+        _validate_is_dicom(raw_bytes, ds)
+
+        mutated = False
+        if not _safe_str(getattr(ds, "SOPInstanceUID", "")):
+            ds.SOPInstanceUID = _deterministic_uid_from_bytes(raw_bytes, "sop:")
+            mutated = True
+        if not _safe_str(getattr(ds, "SeriesInstanceUID", "")):
+            ds.SeriesInstanceUID = _deterministic_uid_from_bytes(raw_bytes, "series:")
+            mutated = True
+
+        if overrides:
+            pid = _safe_str(overrides.get("patientId"))
+            pname = _safe_str(overrides.get("patientName"))
+            pdob = _safe_str(overrides.get("patientBirthDate"))
+            psex = _safe_str(overrides.get("patientSex"))
+            acc = _safe_str(overrides.get("accessionNumber"))
+            suid = _safe_str(overrides.get("studyInstanceUID"))
+            sdesc = _safe_str(overrides.get("studyDescription"))
+            mod = _safe_str(overrides.get("modality")).upper()
+            if pid:
+                ds.PatientID = pid
+                mutated = True
+            if pname:
+                ds.PatientName = pname
+                mutated = True
+            if pdob:
+                ds.PatientBirthDate = pdob
+                mutated = True
+            if psex:
+                ds.PatientSex = psex
+                mutated = True
+            if acc:
+                ds.AccessionNumber = acc
+                mutated = True
+            if suid:
+                ds.StudyInstanceUID = suid
+                mutated = True
+            if sdesc:
+                ds.StudyDescription = sdesc
+                mutated = True
+            if mod and not _safe_str(getattr(ds, "Modality", "")):
+                ds.Modality = mod
+                mutated = True
+
+        sop_class_uid = _safe_str(getattr(ds, "SOPClassUID", "")) or "1.2.840.10008.5.1.4.1.1.7"
+        sop_inst_uid = _safe_str(getattr(ds, "SOPInstanceUID", ""))
         if not hasattr(ds, "file_meta") or not getattr(ds.file_meta, "TransferSyntaxUID", None):
             fm = FileMetaDataset()
-            fm.MediaStorageSOPClassUID = getattr(ds, "SOPClassUID", "1.2.840.10008.5.1.4.1.1.7")
-            fm.MediaStorageSOPInstanceUID = getattr(ds, "SOPInstanceUID", generate_uid())
+            fm.MediaStorageSOPClassUID = sop_class_uid
+            fm.MediaStorageSOPInstanceUID = sop_inst_uid
             fm.TransferSyntaxUID = ExplicitVRLittleEndian
             ds.file_meta = fm
+            mutated = True
+        elif overrides and _safe_str(getattr(ds.file_meta, "MediaStorageSOPInstanceUID", "")) != sop_inst_uid:
+            ds.file_meta.MediaStorageSOPInstanceUID = sop_inst_uid
+            mutated = True
+
+        if mutated:
             buf = BytesIO()
-            pydicom.dcmwrite(buf, ds, enforce_file_format=True)
+            try:
+                pydicom.dcmwrite(buf, ds, enforce_file_format=True)
+            except Exception:
+                ds.file_meta.TransferSyntaxUID = ExplicitVRLittleEndian
+                ds.is_implicit_VR = False
+                ds.is_little_endian = True
+                buf = BytesIO()
+                pydicom.dcmwrite(buf, ds, enforce_file_format=True)
             raw_bytes = buf.getvalue()
 
         study_uid = _safe_str(getattr(ds, "StudyInstanceUID", "")) or generate_uid()
@@ -398,6 +498,10 @@ class PacsStore:
                 ),
             )
             self.conn.commit()
+            cnt_row = self.conn.execute(
+                "SELECT COUNT(*) AS cnt FROM instances WHERE study_id = ?", (study_id,)
+            ).fetchone()
+            study_instance_count = int(cnt_row["cnt"]) if cnt_row else 1
 
         if fire_webhook_delay is not None:
             self.schedule_stable_webhook(study_id, delay=fire_webhook_delay)
@@ -408,6 +512,7 @@ class PacsStore:
             "ParentSeries": series_id,
             "StudyInstanceUID": study_uid,
             "AccessionNumber": accession,
+            "StudyInstanceCount": study_instance_count,
             "Status": "Success",
         }
 
@@ -1948,6 +2053,28 @@ def make_handler(store: PacsStore):
                 self._send_json(200, {"worklists": store.list_worklists()})
                 return
 
+            m = re.match(r"^/ris-sync/ai-insight/(.+)$", path)
+            if m:
+                study_uid = urllib.parse.unquote(m.group(1)).strip()
+                if not study_uid:
+                    self._send_json(200, {"status": "fallback"})
+                    return
+                try:
+                    resp = requests.get(
+                        f"{store.ris_base_url}/api/ai/study-insight/{urllib.parse.quote(study_uid)}",
+                        auth=store.ris_service_auth,
+                        timeout=2.5,
+                    )
+                    if resp.ok:
+                        payload = resp.json()
+                        if isinstance(payload, dict) and payload.get("status") == "available":
+                            self._send_json(200, payload)
+                            return
+                except Exception:
+                    pass
+                self._send_json(200, {"status": "fallback"})
+                return
+
             self._send_json(404, {"error": f"Unknown endpoint: {path}"})
 
         def do_POST(self) -> None:
@@ -2116,6 +2243,37 @@ def make_handler(store: PacsStore):
                     payload = json.loads(raw_body.decode("utf-8") or "{}")
                     wl_path = store.write_worklist(payload)
                     self._send_json(200, {"ok": True, "path": str(wl_path)})
+                except Exception as exc:
+                    self._send_json(400, {"error": str(exc)})
+                return
+
+            if path == "/ris-sync/ingest-dicom":
+                if not raw_body:
+                    self._send_json(400, {"error": "Empty DICOM payload"})
+                    return
+
+                def _hdr(name: str) -> str:
+                    return urllib.parse.unquote(self.headers.get(name, "") or "").strip()
+
+                overrides = {
+                    "patientId": _hdr("X-RIS-Patient-ID"),
+                    "patientName": _hdr("X-RIS-Patient-Name"),
+                    "patientBirthDate": _hdr("X-RIS-Patient-BirthDate"),
+                    "patientSex": _hdr("X-RIS-Patient-Sex"),
+                    "accessionNumber": _hdr("X-RIS-Accession-Number"),
+                    "studyInstanceUID": _hdr("X-RIS-Study-UID"),
+                    "studyDescription": _hdr("X-RIS-Study-Description"),
+                    "modality": _hdr("X-RIS-Modality"),
+                }
+                suppress_wh = _hdr("X-RIS-Suppress-Webhook").lower() in ("1", "true", "yes")
+                delay = None if suppress_wh else 1.2
+                try:
+                    res = store.store_dicom_bytes(
+                        raw_body,
+                        fire_webhook_delay=delay,
+                        overrides=overrides if any(overrides.values()) else None,
+                    )
+                    self._send_json(200, res)
                 except Exception as exc:
                     self._send_json(400, {"error": str(exc)})
                 return

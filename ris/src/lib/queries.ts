@@ -1,6 +1,9 @@
+import type Database from 'better-sqlite3';
+import { hydrateAiDraftRow, type RawAiDraftRow } from './ai-agent';
 import { getDb } from './db';
 import { getViewerUrls } from './pacs-client';
 import type {
+  AiDraft,
   PacsTier,
   RadiologyOrder,
   RadiologyOrderWithContext,
@@ -32,7 +35,10 @@ export function hydrateOrderRow(row: RawOrderJoined): RadiologyOrderWithContext 
     ...plain,
     pacs_tier: pacsTier,
     patient_name: `${plain.legal_given_name} ${plain.legal_family_name}`.trim(),
-    viewer_urls: getViewerUrls(pacsTier, plain.study_instance_uid),
+    viewer_urls: getViewerUrls(pacsTier, plain.study_instance_uid, null, {
+      mrn: plain.mrn,
+      accessionNumber: plain.accession_number,
+    }),
   };
 }
 
@@ -92,7 +98,8 @@ interface RawReportJoined extends RadiologyReport {
 }
 
 export function hydrateReportRow(
-  row: RawReportJoined
+  row: RawReportJoined,
+  aiDraft: AiDraft | null = null
 ): RadiologyReportWithContext {
   const plain = { ...row };
   const pacsTier = (plain.pacs_tier || 'NONE') as PacsTier;
@@ -109,6 +116,12 @@ export function hydrateReportRow(
     critical_finding_flag: plain.critical_finding_flag,
     report_status: plain.report_status,
     signed_date_time: plain.signed_date_time,
+    ai_assisted: plain.ai_assisted ?? 0,
+    critical_acknowledged: plain.critical_acknowledged ?? 0,
+    critical_ack_by: plain.critical_ack_by ?? null,
+    critical_ack_at: plain.critical_ack_at ?? null,
+    distributed_channels: plain.distributed_channels ?? null,
+    distributed_at: plain.distributed_at ?? null,
     mrn: plain.mrn,
     patient_name: `${plain.legal_given_name} ${plain.legal_family_name}`.trim(),
     date_of_birth: plain.date_of_birth,
@@ -127,8 +140,28 @@ export function hydrateReportRow(
     allergy_status: plain.allergy_status,
     contrast_planned: plain.contrast_planned,
     performed_end_date_time: plain.performed_end_date_time,
-    viewer_urls: getViewerUrls(pacsTier, plain.study_instance_uid),
+    ai_draft: aiDraft,
+    viewer_urls: getViewerUrls(pacsTier, plain.study_instance_uid, null, {
+      mrn: plain.mrn,
+      accessionNumber: plain.accession_number,
+    }),
   };
+}
+
+export function getAiDraftMapByRecordIds(
+  db: Database.Database,
+  recordIds: string[]
+): Map<string, AiDraft> {
+  const map = new Map<string, AiDraft>();
+  if (recordIds.length === 0) return map;
+  const placeholders = recordIds.map(() => '?').join(',');
+  const rows = db
+    .prepare(`SELECT * FROM ai_drafts WHERE record_id IN (${placeholders})`)
+    .all(...recordIds) as RawAiDraftRow[];
+  for (const row of rows) {
+    map.set(row.record_id, hydrateAiDraftRow(row));
+  }
+  return map;
 }
 
 export const REPORT_WITH_CONTEXT_SELECT = `

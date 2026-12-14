@@ -7,13 +7,16 @@ import {
   AlertTriangle,
   Archive,
   ArrowUpRight,
+  Bot,
   Building2,
   ClipboardList,
   Database,
   Droplets,
   FileClock,
+  Network,
   RefreshCw,
   Server,
+  ShieldAlert,
   Zap,
 } from 'lucide-react';
 import { formatDateTime } from '@/components/ClinicalBadges';
@@ -276,6 +279,100 @@ export default function DashboardPage() {
             Cold-tier studies (:8043)
           </p>
         </div>
+      </div>
+
+      {/* AI, Critical Results & HL7 Interface KPI Row */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <Link
+          href="/reports"
+          className="group rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 shadow-sm transition hover:border-indigo-300 hover:bg-indigo-50/70"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-indigo-800">
+              AI Provisional Drafts
+            </span>
+            <Bot className="h-4 w-4 text-indigo-600" />
+          </div>
+          <div className="mt-2 flex items-baseline justify-between">
+            <p className="text-2xl font-bold text-indigo-950">
+              {data ? data.kpis.aiDraftsCount : '—'}
+            </p>
+            <span className="text-[11px] font-semibold text-indigo-700 group-hover:underline">
+              Open RadAssist →
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-indigo-700/80">
+            PersistAI RadAssist structured drafts saved
+          </p>
+        </Link>
+
+        <Link
+          href="/reports"
+          className={`group rounded-xl border p-4 shadow-sm transition ${
+            (data?.kpis.criticalResultsCount ?? 0) > 0
+              ? 'border-rose-200 bg-rose-50/50 hover:border-rose-300'
+              : 'border-slate-200 bg-white hover:bg-slate-50'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-rose-800">
+              Critical Results
+            </span>
+            <ShieldAlert className="h-4 w-4 text-rose-600" />
+          </div>
+          <div className="mt-2 flex items-baseline justify-between">
+            <p className="text-2xl font-bold text-rose-900">
+              {data ? data.kpis.criticalResultsCount : '—'}
+            </p>
+            <span className="text-[11px] font-semibold text-rose-700 group-hover:underline">
+              Review &amp; Ack →
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-rose-700/80">
+            Reports flagged for immediate provider notification
+          </p>
+        </Link>
+
+        <Link
+          href="/hl7"
+          className="group rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-sky-300 hover:bg-sky-50/30"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+              HL7 v2.5 Interface
+            </span>
+            <Network className="h-4 w-4 text-sky-600" />
+          </div>
+          <div className="mt-2 flex items-baseline justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <p className="text-2xl font-bold text-slate-900">
+                {data ? data.kpis.hl7TotalCount : '—'}
+              </p>
+              {data && (
+                <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700 ring-1 ring-emerald-200">
+                    AA: {Math.max(0, data.kpis.hl7TotalCount - data.kpis.hl7ErrorCount)}
+                  </span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 ring-1 ${
+                      data.kpis.hl7ErrorCount > 0
+                        ? 'bg-rose-50 text-rose-700 ring-rose-200'
+                        : 'bg-slate-100 text-slate-500 ring-slate-200'
+                    }`}
+                  >
+                    AE: {data.kpis.hl7ErrorCount}
+                  </span>
+                </div>
+              )}
+            </div>
+            <span className="text-[11px] font-semibold text-sky-700 group-hover:underline">
+              HL7 Monitor →
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-slate-500">
+            ADT^A04 · ORM^O01 · SIU^S12 · ORU^R01 feed
+          </p>
+        </Link>
       </div>
 
       {/* PACS Health Row */}

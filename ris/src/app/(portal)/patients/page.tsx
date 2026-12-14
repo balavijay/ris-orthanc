@@ -1,13 +1,15 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Calendar,
   FileText,
+  Filter,
   Languages,
   Mail,
   Phone,
+  RotateCcw,
   Search,
   UserPlus,
   Users,
@@ -22,10 +24,16 @@ import {
   ReportStatusBadge,
   formatDate,
   formatDateTime,
+  isPositiveAllergy,
 } from '@/components/ClinicalBadges';
 import { ToastStack, type ToastMessage } from '@/components/Toast';
 import { ViewerButtons } from '@/components/ViewerButtons';
-import type { Patient, PatientDetailResponse, SessionUser } from '@/lib/types';
+import type {
+  Encounter,
+  Patient,
+  PatientDetailResponse,
+  SessionUser,
+} from '@/lib/types';
 
 interface PatientRow extends Patient {
   order_count: number;
@@ -33,11 +41,32 @@ interface PatientRow extends Patient {
   latest_allergy_status: string | null;
 }
 
+function computeAge(dob: string | null | undefined): number | null {
+  if (!dob) return null;
+  const parsed = new Date(dob);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const today = new Date();
+  let age = today.getFullYear() - parsed.getFullYear();
+  const m = today.getMonth() - parsed.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < parsed.getDate())) {
+    age--;
+  }
+  return age >= 0 ? age : null;
+}
+
 export default function PatientsPage() {
   const [patients, setPatients] = useState<PatientRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [interpreter, setInterpreter] = useState('');
+  const [sexFilter, setSexFilter] = useState('');
+  const [languageFilter, setLanguageFilter] = useState('');
+  const [allergyFilter, setAllergyFilter] = useState('');
+  const [payerFilter, setPayerFilter] = useState('');
+  const [cityFilter, setCityFilter] = useState('');
+  const [ageMin, setAgeMin] = useState('');
+  const [ageMax, setAgeMax] = useState('');
+  const [payerByMrn, setPayerByMrn] = useState<Record<string, string[]>>({});
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
 
   const [selectedMrn, setSelectedMrn] = useState<string | null>(null);
@@ -105,6 +134,148 @@ export default function PatientsPage() {
     const t = setTimeout(fetchPatients, 200);
     return () => clearTimeout(t);
   }, [fetchPatients]);
+
+  useEffect(() => {
+    if (currentUser?.role !== 'ADMIN' && currentUser?.role !== 'DOCTOR') {
+      return;
+    }
+    fetch('/api/encounters', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { encounters?: Encounter[] } | null) => {
+        if (!json?.encounters) return;
+        const map: Record<string, string[]> = {};
+        for (const enc of json.encounters) {
+          if (!enc.mrn || !enc.payer_name) continue;
+          const list = map[enc.mrn] || [];
+          if (!list.includes(enc.payer_name)) {
+            list.push(enc.payer_name);
+          }
+          map[enc.mrn] = list;
+        }
+        setPayerByMrn(map);
+      })
+      .catch(() => {});
+  }, [currentUser]);
+
+  const languageOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of patients) {
+      if (p.preferred_language) set.add(p.preferred_language.toLowerCase());
+    }
+    return Array.from(set).sort();
+  }, [patients]);
+
+  const cityOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of patients) {
+      if (p.city) set.add(p.city.trim());
+    }
+    return Array.from(set).sort();
+  }, [patients]);
+
+  const allergyOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of patients) {
+      if (p.latest_allergy_status && isPositiveAllergy(p.latest_allergy_status)) {
+        set.add(p.latest_allergy_status.trim());
+      }
+    }
+    return Array.from(set).sort();
+  }, [patients]);
+
+  const payerOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const list of Object.values(payerByMrn)) {
+      for (const payer of list) set.add(payer);
+    }
+    return Array.from(set).sort();
+  }, [payerByMrn]);
+
+  const filteredPatients = useMemo(() => {
+    const minAgeNum = ageMin.trim() ? Number(ageMin.trim()) : null;
+    const maxAgeNum = ageMax.trim() ? Number(ageMax.trim()) : null;
+    return patients.filter((pt) => {
+      if (
+        sexFilter &&
+        (pt.administrative_sex || '').toUpperCase() !== sexFilter
+      ) {
+        return false;
+      }
+      if (
+        languageFilter &&
+        (pt.preferred_language || '').toLowerCase() !== languageFilter
+      ) {
+        return false;
+      }
+      if (allergyFilter === 'NKDA') {
+        if (isPositiveAllergy(pt.latest_allergy_status)) return false;
+      } else if (allergyFilter === 'POSITIVE') {
+        if (!isPositiveAllergy(pt.latest_allergy_status)) return false;
+      } else if (allergyFilter) {
+        if (
+          (pt.latest_allergy_status || '').trim().toLowerCase() !==
+          allergyFilter.toLowerCase()
+        ) {
+          return false;
+        }
+      }
+      if (payerFilter) {
+        const ptPayers = payerByMrn[pt.mrn] || [];
+        if (!ptPayers.includes(payerFilter)) return false;
+      }
+      if (
+        cityFilter &&
+        (pt.city || '').trim().toLowerCase() !== cityFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (minAgeNum !== null || maxAgeNum !== null) {
+        const age = computeAge(pt.date_of_birth);
+        if (age === null) return false;
+        if (minAgeNum !== null && !Number.isNaN(minAgeNum) && age < minAgeNum) {
+          return false;
+        }
+        if (maxAgeNum !== null && !Number.isNaN(maxAgeNum) && age > maxAgeNum) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [
+    patients,
+    sexFilter,
+    languageFilter,
+    allergyFilter,
+    payerFilter,
+    payerByMrn,
+    cityFilter,
+    ageMin,
+    ageMax,
+  ]);
+
+  const hasActiveFilters = Boolean(
+    search.trim() ||
+      interpreter ||
+      sexFilter ||
+      languageFilter ||
+      allergyFilter ||
+      payerFilter ||
+      cityFilter ||
+      ageMin.trim() ||
+      ageMax.trim()
+  );
+
+  function clearFilters() {
+    setSearch('');
+    setInterpreter('');
+    setSexFilter('');
+    setLanguageFilter('');
+    setAllergyFilter('');
+    setPayerFilter('');
+    setCityFilter('');
+    setAgeMin('');
+    setAgeMax('');
+  }
 
   async function openPatientDrawer(mrn: string) {
     setSelectedMrn(mrn);
@@ -188,29 +359,174 @@ export default function PatientsPage() {
         )}
       </div>
 
-      {/* Filter Bar */}
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-        <div className="relative min-w-[240px] flex-1">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search MRN, patient name, phone, or email…"
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-sky-600 focus:bg-white focus:outline-none"
-          />
+      {/* Multi-Column Filter Bar */}
+      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative min-w-[240px] flex-1">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search MRN, patient name, phone, or email…"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-sky-600 focus:bg-white focus:outline-none"
+            />
+          </div>
+          <select
+            value={interpreter}
+            onChange={(e) => setInterpreter(e.target.value)}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-sky-600 focus:outline-none"
+          >
+            <option value="">All Language Needs</option>
+            <option value="Y">Interpreter Required (Y)</option>
+            <option value="N">No Interpreter (N)</option>
+          </select>
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+            <span>
+              {filteredPatients.length} of {patients.length} patients
+            </span>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Reset
+              </button>
+            )}
+          </div>
         </div>
-        <select
-          value={interpreter}
-          onChange={(e) => setInterpreter(e.target.value)}
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-sky-600 focus:outline-none"
-        >
-          <option value="">All Language Needs</option>
-          <option value="Y">Interpreter Required (Y)</option>
-          <option value="N">No Interpreter (N)</option>
-        </select>
-        <div className="text-xs font-medium text-slate-500">
-          {patients.length} patients
+
+        <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 sm:grid-cols-3 lg:grid-cols-7">
+          <div>
+            <label className="mb-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <Filter className="h-2.5 w-2.5" />
+              Sex
+            </label>
+            <select
+              value={sexFilter}
+              onChange={(e) => setSexFilter(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-sky-600 focus:outline-none"
+            >
+              <option value="">All Sexes</option>
+              <option value="F">Female (F)</option>
+              <option value="M">Male (M)</option>
+              <option value="O">Other (O)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Pref. Language
+            </label>
+            <select
+              value={languageFilter}
+              onChange={(e) => setLanguageFilter(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs uppercase text-slate-700 focus:border-sky-600 focus:outline-none"
+            >
+              <option value="">All Languages</option>
+              {languageOptions.map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang.toUpperCase()}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Allergy Status
+            </label>
+            <select
+              value={allergyFilter}
+              onChange={(e) => setAllergyFilter(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-sky-600 focus:outline-none"
+            >
+              <option value="">All Allergies</option>
+              <option value="NKDA">NKDA / None</option>
+              <option value="POSITIVE">Positive Allergy Alert</option>
+              {allergyOptions.map((alg) => (
+                <option key={alg} value={alg}>
+                  {alg}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Payer
+            </label>
+            <select
+              value={payerFilter}
+              onChange={(e) => setPayerFilter(e.target.value)}
+              disabled={payerOptions.length === 0}
+              title={
+                payerOptions.length === 0
+                  ? 'Payer directory available to Admin & Ordering Physicians'
+                  : 'Filter by encounter payer'
+              }
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-sky-600 focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
+            >
+              <option value="">
+                {payerOptions.length === 0 ? 'All Payers' : 'All Payers'}
+              </option>
+              {payerOptions.map((payer) => (
+                <option key={payer} value={payer}>
+                  {payer}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              City
+            </label>
+            <select
+              value={cityFilter}
+              onChange={(e) => setCityFilter(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-sky-600 focus:outline-none"
+            >
+              <option value="">All Cities</option>
+              {cityOptions.map((city) => (
+                <option key={city} value={city}>
+                  {city}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Age Min
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={130}
+              value={ageMin}
+              onChange={(e) => setAgeMin(e.target.value)}
+              placeholder="0"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 focus:border-sky-600 focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Age Max
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={130}
+              value={ageMax}
+              onChange={(e) => setAgeMax(e.target.value)}
+              placeholder="120"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 focus:border-sky-600 focus:bg-white focus:outline-none"
+            />
+          </div>
         </div>
       </div>
 
@@ -240,17 +556,20 @@ export default function PatientsPage() {
                     Loading patient directory…
                   </td>
                 </tr>
-              ) : patients.length === 0 ? (
+              ) : filteredPatients.length === 0 ? (
                 <tr>
                   <td
                     colSpan={8}
                     className="px-4 py-10 text-center text-sm text-slate-400"
                   >
-                    No patients matched your search.
+                    No patients matched your current filters.
                   </td>
                 </tr>
               ) : (
-                patients.map((pt) => (
+                filteredPatients.map((pt) => {
+                  const age = computeAge(pt.date_of_birth);
+                  const ptPayers = payerByMrn[pt.mrn] || [];
+                  return (
                   <tr
                     key={pt.mrn}
                     onClick={() => openPatientDrawer(pt.mrn)}
@@ -265,10 +584,22 @@ export default function PatientsPage() {
                       </p>
                       <p className="text-xs text-slate-400">
                         {pt.city}, {pt.state_region}
+                        {ptPayers.length > 0 && (
+                          <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                            {ptPayers[0]}
+                          </span>
+                        )}
                       </p>
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-700">
-                      <p>{formatDate(pt.date_of_birth)}</p>
+                      <p>
+                        {formatDate(pt.date_of_birth)}
+                        {age !== null && (
+                          <span className="ml-1 font-semibold text-slate-500">
+                            ({age}y)
+                          </span>
+                        )}
+                      </p>
                       <p className="text-slate-400">
                         Sex: {pt.administrative_sex || '—'} ·{' '}
                         {pt.patient_status || 'Active'}
@@ -317,7 +648,8 @@ export default function PatientsPage() {
                       </button>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>

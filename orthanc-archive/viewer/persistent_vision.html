@@ -1380,13 +1380,14 @@ const V = {
   },
   close() { this.stopCine(); this.vps.forEach(v => v.el.remove()); this.vps = []; this.active = null; this.series = []; this.study = null; this.cache.clear(); $('#seriesPanel').innerHTML = ''; $('#grid').classList.remove('max'); if (!$('#viewerAiPanel').classList.contains('hidden')) renderViewerAI(null); },
   async open(uid) {
-    if (this.study && this.study.study === uid) { renderViewerAI(this.study); if (this.aiOpenOnLoad) { this.aiOpenOnLoad = false; setViewerAI(true); } this.drawAll(); return; }
+    if (this.study && this.study.study === uid) { renderViewerAI(this.study); if (this.aiOpenOnLoad) { this.aiOpenOnLoad = false; setViewerAI(true); } ORTHANC.fetchAiInsight(uid); this.drawAll(); return; }
     const openSeq = (this._openSeq = (this._openSeq || 0) + 1);
     this.close(); $('#grid').innerHTML = '<div class="vmsg">Loading study…</div>';
     const st = await DB.getStudy(uid);
     if (this._openSeq !== openSeq) return;
     if (!st) { notify('Study not found in PACS or local storage', 'error'); location.hash = '#/search'; return; }
     this.study = st; renderViewerAI(st);
+    ORTHANC.fetchAiInsight(st.study);
     if (this.aiOpenOnLoad) { this.aiOpenOnLoad = false; setViewerAI(true); }
     const insts = await DB.instancesOf(st.study);
     if (this._openSeq !== openSeq) return;
@@ -1869,6 +1870,7 @@ const ORTHANC = {
   system: null,
   studiesByUid: new Map(),
   instanceCache: new Map(),
+  aiInsights: new Map(),
   _lastSyncMs: 0,
   _syncPromise: null,
   async _fetch(url, opts = {}) {
@@ -1933,7 +1935,12 @@ const ORTHANC = {
       this.studiesByUid.clear();
       for (const raw of (studies || [])) {
         const st = this.mapStudy(raw);
-        if (st.study) this.studiesByUid.set(st.study, st);
+        if (st.study) {
+          if (this.aiInsights.has(st.study)) {
+            st.aiAnalysis = { status: 'available', result: this.aiInsights.get(st.study) };
+          }
+          this.studiesByUid.set(st.study, st);
+        }
       }
       this._lastSyncMs = Date.now();
       return [...this.studiesByUid.values()];
@@ -1943,6 +1950,25 @@ const ORTHANC = {
     } finally {
       this._syncPromise = null;
     }
+  },
+  async fetchAiInsight(uid) {
+    if (!uid) return null;
+    try {
+      const data = await this.fetchJson('/ris-sync/ai-insight/' + encodeURIComponent(uid));
+      if (data && data.status === 'available' && data.result) {
+        this.aiInsights.set(uid, data.result);
+        const st = this.studiesByUid.get(uid);
+        if (st) st.aiAnalysis = { status: 'available', result: data.result };
+        if (V.study && V.study.study === uid) {
+          V.study.aiAnalysis = { status: 'available', result: data.result };
+          renderViewerAI(V.study);
+        }
+        return data.result;
+      }
+    } catch (e) {
+      /* non-blocking: keep local deterministic fallback when RIS is offline or has no draft */
+    }
+    return null;
   },
 };
 
@@ -1983,6 +2009,9 @@ const ORTHANC = {
       });
       if (Array.isArray(found) && found.length) {
         st = ORTHANC.mapStudy(found[0]);
+        if (ORTHANC.aiInsights.has(st.study)) {
+          st.aiAnalysis = { status: 'available', result: ORTHANC.aiInsights.get(st.study) };
+        }
         ORTHANC.studiesByUid.set(st.study, st);
         return st;
       }

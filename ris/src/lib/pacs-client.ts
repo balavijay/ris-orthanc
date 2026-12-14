@@ -1,4 +1,5 @@
 import { toDicomDate, toDicomTime } from './date-utils';
+import { getDb } from './db';
 import type {
   PacsHealthResponse,
   PacsServerHealth,
@@ -44,10 +45,27 @@ export function getInternalBaseUrl(tier: 'ACTIVE' | 'ARCHIVE'): string {
   return tier === 'ARCHIVE' ? cfg.archiveUrl : cfg.activeUrl;
 }
 
+function getConfiguredPacsUrlTemplate(): string {
+  try {
+    const db = getDb();
+    const row = db
+      .prepare("SELECT value FROM app_settings WHERE key = 'pacs_url_template' LIMIT 1")
+      .get() as { value: string } | undefined;
+    return row?.value?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
 export function getViewerUrls(
   tier: PacsTier | string | null | undefined,
   studyInstanceUid?: string | null,
-  orthancStudyId?: string | null
+  orthancStudyId?: string | null,
+  options?: {
+    mrn?: string | null;
+    accessionNumber?: string | null;
+    pacsUrlTemplate?: string | null;
+  }
 ): ViewerUrls {
   if (!tier || tier === 'NONE') {
     return {
@@ -61,10 +79,23 @@ export function getViewerUrls(
   const base = getPublicBaseUrl(normalizedTier);
   const uid = studyInstanceUid?.trim();
 
+  const template =
+    options?.pacsUrlTemplate !== undefined
+      ? (options.pacsUrlTemplate || '').trim()
+      : getConfiguredPacsUrlTemplate();
+
+  let persistentViewerUrl: string | null = null;
+  if (template && (uid || options?.accessionNumber || options?.mrn)) {
+    persistentViewerUrl = template
+      .replace(/\{mrn\}/g, encodeURIComponent(options?.mrn || ''))
+      .replace(/\{acc\}/g, encodeURIComponent(options?.accessionNumber || ''))
+      .replace(/\{studyUid\}/g, encodeURIComponent(uid || ''));
+  } else if (uid) {
+    persistentViewerUrl = `${base}/persistent-vision/index.html?study=${encodeURIComponent(uid)}`;
+  }
+
   return {
-    persistentViewerUrl: uid
-      ? `${base}/persistent-vision/index.html?study=${encodeURIComponent(uid)}`
-      : null,
+    persistentViewerUrl,
     ohifViewerUrl: uid
       ? `${base}/ohif/viewer?StudyInstanceUIDs=${encodeURIComponent(uid)}`
       : null,
@@ -383,7 +414,8 @@ async function findStudyOnOrthanc(
 
 export async function queryStudyOnBothTiers(
   accession: string,
-  studyInstanceUid?: string | null
+  studyInstanceUid?: string | null,
+  mrn?: string | null
 ) {
   const [active, archive] = await Promise.all([
     findStudyOnOrthanc('ACTIVE', accession, studyInstanceUid),
@@ -397,7 +429,8 @@ export async function queryStudyOnBothTiers(
         ? getViewerUrls(
             'ACTIVE',
             active.studyInstanceUID || studyInstanceUid,
-            active.orthancStudyId
+            active.orthancStudyId,
+            { mrn, accessionNumber: accession }
           )
         : getViewerUrls('NONE'),
     },
@@ -407,7 +440,8 @@ export async function queryStudyOnBothTiers(
         ? getViewerUrls(
             'ARCHIVE',
             archive.studyInstanceUID || studyInstanceUid,
-            archive.orthancStudyId
+            archive.orthancStudyId,
+            { mrn, accessionNumber: accession }
           )
         : getViewerUrls('NONE'),
     },
@@ -584,5 +618,144 @@ export async function verifiedMoveStudy(
     destInstanceCount: destLookup.instanceCount,
     studyInstanceUid: resolvedUid,
     verified: true,
+  };
+}
+
+export interface DicomOrderMetadata {
+  patientId: string;
+  patientName: string;
+  patientBirthDate: string;
+  patientSex: string;
+  accessionNumber: string;
+  studyInstanceUID: string;
+  studyDescription: string;
+  modality: string;
+}
+
+export interface TierUploadSummary {
+  tier: 'ACTIVE' | 'ARCHIVE';
+  online: boolean;
+  storedCount: number;
+  failedCount: number;
+  studyInstanceCount: number;
+  orthancStudyId: string | null;
+  studyInstanceUID: string | null;
+  instanceIds: string[];
+  errors: string[];
+}
+
+export interface DualPacsUploadResult {
+  totalFiles: number;
+  studyInstanceUID: string;
+  active: TierUploadSummary;
+  archive: TierUploadSummary;
+}
+
+export async function uploadDicomsToTier(
+  tier: 'ACTIVE' | 'ARCHIVE',
+  files: Array<{ name: string; buffer: Buffer }>,
+  metadata: DicomOrderMetadata
+): Promise<TierUploadSummary> {
+  const baseUrl = getInternalBaseUrl(tier);
+  const summary: TierUploadSummary = {
+    tier,
+    online: true,
+    storedCount: 0,
+    failedCount: 0,
+    studyInstanceCount: 0,
+    orthancStudyId: null,
+    studyInstanceUID: metadata.studyInstanceUID || null,
+    instanceIds: [],
+    errors: [],
+  };
+
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i];
+    if (!summary.online) {
+      summary.failedCount += 1;
+      continue;
+    }
+
+    try {
+      const res = await fetch(`${baseUrl}/ris-sync/ingest-dicom`, {
+        method: 'POST',
+        headers: {
+          Authorization: authHeader(),
+          'Content-Type': 'application/dicom',
+          'X-RIS-Patient-ID': encodeURIComponent(metadata.patientId || ''),
+          'X-RIS-Patient-Name': encodeURIComponent(metadata.patientName || ''),
+          'X-RIS-Patient-BirthDate': encodeURIComponent(
+            metadata.patientBirthDate || ''
+          ),
+          'X-RIS-Patient-Sex': encodeURIComponent(metadata.patientSex || ''),
+          'X-RIS-Accession-Number': encodeURIComponent(
+            metadata.accessionNumber || ''
+          ),
+          'X-RIS-Study-UID': encodeURIComponent(metadata.studyInstanceUID || ''),
+          'X-RIS-Study-Description': encodeURIComponent(
+            metadata.studyDescription || ''
+          ),
+          'X-RIS-Modality': encodeURIComponent(metadata.modality || ''),
+          'X-RIS-Suppress-Webhook': '1',
+        },
+        body: new Uint8Array(file.buffer),
+        signal: AbortSignal.timeout(30000),
+      });
+
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        const reason = errJson?.error || `HTTP ${res.status}`;
+        summary.failedCount += 1;
+        summary.errors.push(`${file.name}: ${reason}`);
+        continue;
+      }
+
+      const data = (await res.json()) as {
+        ID?: string;
+        ParentStudy?: string;
+        StudyInstanceUID?: string;
+        StudyInstanceCount?: number;
+      };
+      summary.storedCount += 1;
+      if (data.ID) summary.instanceIds.push(data.ID);
+      if (data.ParentStudy) summary.orthancStudyId = data.ParentStudy;
+      if (data.StudyInstanceUID)
+        summary.studyInstanceUID = data.StudyInstanceUID;
+      if (typeof data.StudyInstanceCount === 'number') {
+        summary.studyInstanceCount = Math.max(
+          summary.studyInstanceCount,
+          data.StudyInstanceCount
+        );
+      }
+    } catch (err) {
+      summary.online = false;
+      summary.failedCount += 1;
+      const msg =
+        err instanceof Error ? err.message : `Orthanc ${tier} unreachable`;
+      summary.errors.push(`${file.name}: ${msg}`);
+    }
+  }
+
+  return summary;
+}
+
+export async function uploadDicomsToBothPacs(
+  files: Array<{ name: string; buffer: Buffer }>,
+  metadata: DicomOrderMetadata
+): Promise<DualPacsUploadResult> {
+  const [active, archive] = await Promise.all([
+    uploadDicomsToTier('ACTIVE', files, metadata),
+    uploadDicomsToTier('ARCHIVE', files, metadata),
+  ]);
+  return {
+    totalFiles: files.length,
+    studyInstanceUID:
+      active.studyInstanceUID ||
+      archive.studyInstanceUID ||
+      metadata.studyInstanceUID,
+    active,
+    archive,
   };
 }

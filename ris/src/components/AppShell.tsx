@@ -5,12 +5,14 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Activity,
+  CalendarClock,
   ClipboardList,
   Database,
   FileText,
   LayoutDashboard,
   LogOut,
   Menu,
+  Network,
   ScanLine,
   ShieldCheck,
   Users,
@@ -32,6 +34,12 @@ const NAV_ITEMS: NavItem[] = [
   { href: '/patients', label: 'Patient Directory', icon: Users },
   { href: '/orders', label: 'Radiology Orders', icon: ClipboardList },
   {
+    href: '/schedule',
+    label: 'Scheduling & Arrival',
+    icon: CalendarClock,
+    badge: 'ADT',
+  },
+  {
     href: '/worklist',
     label: 'Modality Worklist',
     icon: ScanLine,
@@ -43,6 +51,12 @@ const NAV_ITEMS: NavItem[] = [
     label: 'PACS & Archive Manager',
     icon: Database,
     badge: 'DICOM',
+  },
+  {
+    href: '/hl7',
+    label: 'HL7 Interfaces',
+    icon: Network,
+    badge: 'v2.5',
   },
   {
     href: '/admin',

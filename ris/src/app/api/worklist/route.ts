@@ -21,7 +21,9 @@ export async function GET(req: NextRequest) {
     conditions.push('o.order_status = ?');
     params.push(status);
   } else {
-    conditions.push("o.order_status IN ('Scheduled', 'In Progress', 'Completed')");
+    conditions.push(
+      "o.order_status IN ('Scheduled', 'Arrived', 'In Progress', 'Completed')"
+    );
   }
 
   if (modality && modality !== 'ALL') {
@@ -50,9 +52,10 @@ export async function GET(req: NextRequest) {
       ORDER BY
         CASE o.order_status
           WHEN 'In Progress' THEN 1
-          WHEN 'Scheduled' THEN 2
-          WHEN 'Completed' THEN 3
-          ELSE 4
+          WHEN 'Arrived' THEN 2
+          WHEN 'Scheduled' THEN 3
+          WHEN 'Completed' THEN 4
+          ELSE 5
         END ASC,
         CASE o.priority
           WHEN 'STAT' THEN 1

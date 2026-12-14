@@ -33,6 +33,19 @@ export async function GET(req: NextRequest) {
     )
     .get() as { criticalFindings: number };
 
+  const aiDraftRow = db
+    .prepare('SELECT COUNT(*) AS aiDraftsCount FROM ai_drafts')
+    .get() as { aiDraftsCount: number };
+
+  const hl7Counts = db
+    .prepare(
+      `SELECT
+        COUNT(*) AS hl7TotalCount,
+        SUM(CASE WHEN ack_status LIKE 'AE%' THEN 1 ELSE 0 END) AS hl7ErrorCount
+       FROM hl7_messages`
+    )
+    .get() as { hl7TotalCount: number | null; hl7ErrorCount: number | null };
+
   const modalityBreakdown = db
     .prepare(
       'SELECT modality, COUNT(*) AS count FROM radiology_orders GROUP BY modality ORDER BY count DESC, modality ASC'
@@ -77,6 +90,10 @@ export async function GET(req: NextRequest) {
       activePacsStudies: kpiRow.activePacsStudies ?? 0,
       archivePacsStudies: kpiRow.archivePacsStudies ?? 0,
       criticalFindings: criticalRow.criticalFindings ?? 0,
+      aiDraftsCount: aiDraftRow.aiDraftsCount ?? 0,
+      criticalResultsCount: criticalRow.criticalFindings ?? 0,
+      hl7TotalCount: hl7Counts.hl7TotalCount ?? 0,
+      hl7ErrorCount: hl7Counts.hl7ErrorCount ?? 0,
     },
     modalityBreakdown: modalityBreakdown.map((r) => ({ ...r })),
     facilityBreakdown: facilityBreakdown.map((r) => ({ ...r })),

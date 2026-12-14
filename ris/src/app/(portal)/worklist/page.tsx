@@ -1,14 +1,19 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ClipboardCheck,
+  FileUp,
+  HardDrive,
   Play,
   RefreshCw,
   ScanLine,
   Search,
   ShieldAlert,
+  Trash2,
+  Upload,
+  X,
 } from 'lucide-react';
 import {
   AllergyBadge,
@@ -21,6 +26,18 @@ import {
 } from '@/components/ClinicalBadges';
 import { ToastStack, type ToastMessage } from '@/components/Toast';
 import type { RadiologyOrderWithContext, SessionUser } from '@/lib/types';
+
+function WorklistStatusBadge({ status }: { status: string | null | undefined }) {
+  if ((status || '').trim() === 'Arrived') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-300">
+        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
+        Arrived
+      </span>
+    );
+  }
+  return <OrderStatusBadge status={status} />;
+}
 
 export default function WorklistPage() {
   const [worklist, setWorklist] = useState<RadiologyOrderWithContext[]>([]);
@@ -45,6 +62,20 @@ export default function WorklistPage() {
   const [accessibilityNeeds, setAccessibilityNeeds] = useState('');
   const [transportMode, setTransportMode] = useState('');
   const [verifiedCheck, setVerifiedCheck] = useState(false);
+
+  // Complete Exam modal & acquisition inputs
+  const [completeModalOpen, setCompleteModalOpen] = useState(false);
+  const [techImagesAcquired, setTechImagesAcquired] = useState('');
+  const [techContrastUsed, setTechContrastUsed] = useState('No');
+  const [techDoseDlp, setTechDoseDlp] = useState('');
+  const [techNotes, setTechNotes] = useState('');
+  const [dicomFiles, setDicomFiles] = useState<File[]>([]);
+  const [imagesManualEdit, setImagesManualEdit] = useState(false);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [uploadStage, setUploadStage] = useState<
+    'idle' | 'uploading' | 'completing'
+  >('idle');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
@@ -103,12 +134,96 @@ export default function WorklistPage() {
     setAccessibilityNeeds(selected.accessibility_needs || 'None');
     setTransportMode(selected.transport_mode || 'Ambulatory');
     setVerifiedCheck(false);
+    setTechImagesAcquired(
+      selected.tech_images_acquired !== null &&
+        selected.tech_images_acquired !== undefined
+        ? String(selected.tech_images_acquired)
+        : ''
+    );
+    setTechContrastUsed(
+      selected.tech_contrast_used ||
+        (selected.contrast_planned === 'Y' ? 'Yes' : 'No')
+    );
+    setTechDoseDlp(selected.tech_dose_dlp || '');
+    setTechNotes(selected.tech_notes || '');
+    setDicomFiles([]);
+    setImagesManualEdit(false);
+    setIsDraggingFiles(false);
+    setUploadStage('idle');
   }, [selected]);
+
+  function formatFileSize(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function closeCompleteModal() {
+    if (submitting) return;
+    setCompleteModalOpen(false);
+    setDicomFiles([]);
+    setImagesManualEdit(false);
+    setIsDraggingFiles(false);
+    setUploadStage('idle');
+  }
+
+  function addDicomFiles(incoming: FileList | File[]) {
+    const arr = Array.from(incoming || []);
+    if (arr.length === 0) return;
+    const seen = new Set(
+      dicomFiles.map((f) => `${f.name}-${f.size}-${f.lastModified}`)
+    );
+    const next = [...dicomFiles];
+    for (const file of arr) {
+      const key = `${file.name}-${file.size}-${file.lastModified}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        next.push(file);
+      }
+    }
+    setDicomFiles(next);
+    if (!imagesManualEdit) {
+      setTechImagesAcquired(String(next.length));
+    }
+  }
+
+  function removeDicomFile(index: number) {
+    const next = dicomFiles.filter((_, idx) => idx !== index);
+    setDicomFiles(next);
+    if (!imagesManualEdit) {
+      setTechImagesAcquired(
+        next.length > 0
+          ? String(next.length)
+          : selected?.tech_images_acquired != null
+            ? String(selected.tech_images_acquired)
+            : ''
+      );
+    }
+  }
+
+  function clearDicomFiles() {
+    setDicomFiles([]);
+    if (!imagesManualEdit) {
+      setTechImagesAcquired(
+        selected?.tech_images_acquired != null
+          ? String(selected.tech_images_acquired)
+          : ''
+      );
+    }
+  }
 
   const canOperate =
     currentUser?.role === 'TECHNOLOGIST' || currentUser?.role === 'ADMIN';
 
-  async function executeAction(action: 'START' | 'COMPLETE' | 'SCREENING_ONLY') {
+  async function executeAction(
+    action: 'START' | 'COMPLETE' | 'SCREENING_ONLY',
+    completionPayload?: {
+      tech_images_acquired: number | null;
+      tech_contrast_used: string;
+      tech_dose_dlp: string;
+      tech_notes: string;
+    }
+  ) {
     if (!selected) return;
     setSubmitting(true);
     try {
@@ -125,6 +240,7 @@ export default function WorklistPage() {
             pregnancy_screening_status: pregnancyStatus,
             accessibility_needs: accessibilityNeeds,
             transport_mode: transportMode,
+            ...(completionPayload ?? {}),
           }),
         }
       );
@@ -151,8 +267,115 @@ export default function WorklistPage() {
           json.mwlSync?.message ||
           `Logged by ${currentUser?.provider_or_tech_id || currentUser?.username}`,
       });
+      if (action === 'COMPLETE') {
+        setCompleteModalOpen(false);
+      }
       await loadWorklist();
     } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCompleteExam(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected) return;
+
+    const trimmedImages = techImagesAcquired.trim();
+    const parsedImages = trimmedImages
+      ? Number(trimmedImages)
+      : dicomFiles.length > 0
+        ? dicomFiles.length
+        : null;
+    const validImagesCount =
+      parsedImages !== null && !Number.isNaN(parsedImages)
+        ? parsedImages
+        : null;
+
+    setSubmitting(true);
+    try {
+      if (dicomFiles.length > 0) {
+        setUploadStage('uploading');
+        const fd = new FormData();
+        for (const file of dicomFiles) {
+          fd.append('files', file);
+        }
+        try {
+          const uploadRes = await fetch(
+            `/api/worklist/${encodeURIComponent(selected.record_id)}/upload-dicom`,
+            {
+              method: 'POST',
+              body: fd,
+            }
+          );
+          const uploadJson = await uploadRes.json().catch(() => null);
+          if (!uploadRes.ok) {
+            pushToast({
+              type: 'error',
+              title: `DICOM upload issue — ${selected.accession_number}`,
+              description:
+                uploadJson?.error || `HTTP ${uploadRes.status} (exam will still be completed)`,
+            });
+          } else if (uploadJson?.uploadResult) {
+            const ur = uploadJson.uploadResult as {
+              totalFiles: number;
+              active: {
+                online: boolean;
+                storedCount: number;
+                failedCount: number;
+                errors: string[];
+              };
+              archive: {
+                online: boolean;
+                storedCount: number;
+                failedCount: number;
+                errors: string[];
+              };
+            };
+            const activeStatus = ur.active.online
+              ? `${ur.active.storedCount}/${ur.totalFiles} stored`
+              : `OFFLINE (${ur.active.storedCount}/${ur.totalFiles})`;
+            const archiveStatus = ur.archive.online
+              ? `${ur.archive.storedCount}/${ur.totalFiles} stored`
+              : `OFFLINE (${ur.archive.storedCount}/${ur.totalFiles})`;
+            const firstErr =
+              ur.active.errors[0] || ur.archive.errors[0] || '';
+            const allOk =
+              ur.active.storedCount === ur.totalFiles &&
+              ur.archive.storedCount === ur.totalFiles;
+
+            pushToast({
+              type: allOk ? 'success' : 'error',
+              title: allOk
+                ? `DICOMs stored in Active & Archive — ${selected.accession_number}`
+                : `Partial PACS upload — ${selected.accession_number}`,
+              description: `Orthanc Active (:8042): ${activeStatus} · Orthanc Archive (:8043): ${archiveStatus}${
+                firstErr ? ` · ${firstErr}` : ''
+              }`,
+            });
+          }
+        } catch (err) {
+          pushToast({
+            type: 'error',
+            title: `DICOM upload failed — ${selected.accession_number}`,
+            description:
+              err instanceof Error
+                ? `${err.message} (completing exam in RIS)`
+                : 'Network error uploading DICOMs (completing exam in RIS)',
+          });
+        }
+      }
+
+      setUploadStage('completing');
+      await executeAction('COMPLETE', {
+        tech_images_acquired: validImagesCount,
+        tech_contrast_used: techContrastUsed,
+        tech_dose_dlp: techDoseDlp.trim(),
+        tech_notes: techNotes.trim(),
+      });
+      setDicomFiles([]);
+      setImagesManualEdit(false);
+    } finally {
+      setUploadStage('idle');
       setSubmitting(false);
     }
   }
@@ -231,6 +454,7 @@ export default function WorklistPage() {
         >
           <option value="ALL">Active Queue (All)</option>
           <option value="Scheduled">Scheduled</option>
+          <option value="Arrived">Arrived</option>
           <option value="In Progress">In Progress</option>
           <option value="Completed">Completed</option>
         </select>
@@ -272,7 +496,7 @@ export default function WorklistPage() {
                             {item.scheduled_station_ae_title || 'UNASSIGNED_AE'}
                           </span>
                           <PriorityBadge priority={item.priority} />
-                          <OrderStatusBadge status={item.order_status} />
+                          <WorklistStatusBadge status={item.order_status} />
                         </div>
                         <p className="mt-1.5 text-sm font-bold text-slate-900">
                           {item.patient_name}{' '}
@@ -323,13 +547,21 @@ export default function WorklistPage() {
           {selected ? (
             <div className="sticky top-20 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
               <div className="border-b border-slate-100 pb-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-sky-700">
                     <ScanLine className="h-4 w-4" />
                     {selected.scheduled_station_ae_title || 'AE_UNASSIGNED'} ·{' '}
                     {selected.accession_number}
                   </span>
-                  <OrderStatusBadge status={selected.order_status} />
+                  <div className="flex items-center gap-1.5">
+                    {selected.pacs_instance_count > 0 && (
+                      <PacsTierBadge
+                        tier={selected.pacs_tier}
+                        instanceCount={selected.pacs_instance_count}
+                      />
+                    )}
+                    <WorklistStatusBadge status={selected.order_status} />
+                  </div>
                 </div>
                 <h2 className="mt-1.5 text-base font-bold text-slate-900">
                   {selected.requested_procedure_description}
@@ -383,7 +615,52 @@ export default function WorklistPage() {
                       : 'No Contrast'}
                   </p>
                 </div>
+                {selected.arrived_date_time && (
+                  <div className="col-span-2">
+                    <p className="text-[10px] font-bold uppercase text-amber-600">
+                      Patient Arrived At
+                    </p>
+                    <p className="mt-0.5 font-medium text-slate-800">
+                      {formatDateTime(selected.arrived_date_time)}
+                    </p>
+                  </div>
+                )}
               </div>
+
+              {(selected.tech_images_acquired !== null ||
+                selected.tech_contrast_used ||
+                selected.tech_dose_dlp ||
+                selected.tech_notes) && (
+                <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 text-xs">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-800">
+                    Recorded Acquisition &amp; Tech Log
+                  </p>
+                  <div className="mt-1.5 grid grid-cols-3 gap-2 text-slate-800">
+                    <div>
+                      <span className="text-slate-500">Images:</span>{' '}
+                      <strong className="font-mono">
+                        {selected.tech_images_acquired ?? '—'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Contrast:</span>{' '}
+                      <strong>{selected.tech_contrast_used || '—'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Dose/DLP:</span>{' '}
+                      <strong className="font-mono">
+                        {selected.tech_dose_dlp || '—'}
+                      </strong>
+                    </div>
+                  </div>
+                  {selected.tech_notes && (
+                    <p className="mt-1.5 text-slate-700">
+                      <span className="text-slate-500">Notes:</span>{' '}
+                      {selected.tech_notes}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Safety Screening Checklist */}
               <div className="mt-4 space-y-3 text-xs">
@@ -486,8 +763,8 @@ export default function WorklistPage() {
                   disabled={
                     !canOperate ||
                     submitting ||
-                    selected.order_status === 'Completed' ||
-                    selected.order_status === 'Cancelled'
+                    (selected.order_status !== 'Scheduled' &&
+                      selected.order_status !== 'Arrived')
                   }
                   onClick={() => executeAction('START')}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-sky-700 disabled:opacity-50"
@@ -503,7 +780,7 @@ export default function WorklistPage() {
                     submitting ||
                     selected.order_status === 'Cancelled'
                   }
-                  onClick={() => executeAction('COMPLETE')}
+                  onClick={() => setCompleteModalOpen(true)}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
@@ -519,6 +796,227 @@ export default function WorklistPage() {
           )}
         </div>
       </div>
+
+      {/* Complete Exam Acquisition Modal */}
+      {completeModalOpen && selected && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Complete Exam — {selected.accession_number}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {selected.patient_name} · {selected.requested_procedure_description}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={closeCompleteModal}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100 disabled:opacity-40"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCompleteExam} className="space-y-3.5 text-xs">
+              {/* Multi-DICOM Dual-Orthanc Upload Zone */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                    <HardDrive className="h-3.5 w-3.5 text-sky-600" />
+                    DICOM Images Upload (Optional)
+                  </label>
+                  <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200">
+                    Synced to Orthanc Active + Archive
+                  </span>
+                </div>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept=".dcm,.dicom,.ima,application/dicom"
+                  onChange={(e) => {
+                    if (e.target.files) addDicomFiles(e.target.files);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => !submitting && fileInputRef.current?.click()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      if (!submitting) fileInputRef.current?.click();
+                    }
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    if (!submitting) setIsDraggingFiles(true);
+                  }}
+                  onDragLeave={(e) => {
+                    e.preventDefault();
+                    setIsDraggingFiles(false);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDraggingFiles(false);
+                    if (!submitting && e.dataTransfer.files?.length) {
+                      addDicomFiles(e.dataTransfer.files);
+                    }
+                  }}
+                  className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-3 py-4 text-center transition ${
+                    isDraggingFiles
+                      ? 'border-sky-500 bg-sky-50'
+                      : 'border-slate-300 bg-white hover:border-sky-400 hover:bg-sky-50/40'
+                  } ${submitting ? 'pointer-events-none opacity-60' : ''}`}
+                >
+                  <FileUp className="mb-1.5 h-6 w-6 text-sky-600" />
+                  <p className="font-semibold text-slate-700">
+                    Click to select or drag &amp; drop multiple <code className="font-mono">.dcm</code> files
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Tags ({selected.mrn}, {selected.accession_number}) are stamped automatically &amp; stored in both Orthanc Active (:8042) &amp; Archive (:8043).
+                  </p>
+                </div>
+
+                {dicomFiles.length > 0 && (
+                  <div className="mt-2.5 rounded-lg border border-slate-200 bg-white">
+                    <div className="flex items-center justify-between border-b border-slate-100 px-2.5 py-1.5 text-[11px]">
+                      <span className="font-semibold text-slate-700">
+                        {dicomFiles.length} DICOM file{dicomFiles.length === 1 ? '' : 's'} queued
+                      </span>
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={clearDicomFiles}
+                        className="font-semibold text-red-600 hover:text-red-700 disabled:opacity-40"
+                      >
+                        Clear all
+                      </button>
+                    </div>
+                    <ul className="max-h-32 divide-y divide-slate-100 overflow-y-auto">
+                      {dicomFiles.map((file, idx) => (
+                        <li
+                          key={`${file.name}-${file.size}-${file.lastModified}`}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px]"
+                        >
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <Upload className="h-3 w-3 shrink-0 text-slate-400" />
+                            <span className="truncate font-mono text-slate-800">
+                              {file.name}
+                            </span>
+                            <span className="shrink-0 text-slate-400">
+                              ({formatFileSize(file.size)})
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => removeDicomFile(idx)}
+                            title="Remove file"
+                            className="rounded p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Images Acquired
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={techImagesAcquired}
+                    onChange={(e) => {
+                      setImagesManualEdit(true);
+                      setTechImagesAcquired(e.target.value);
+                    }}
+                    placeholder="e.g. 42"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono focus:border-sky-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Contrast Used
+                  </label>
+                  <select
+                    value={techContrastUsed}
+                    onChange={(e) => setTechContrastUsed(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 focus:border-sky-600 focus:outline-none"
+                  >
+                    <option value="No">No</option>
+                    <option value="Yes">Yes</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Dose / DLP
+                </label>
+                <input
+                  type="text"
+                  value={techDoseDlp}
+                  onChange={(e) => setTechDoseDlp(e.target.value)}
+                  placeholder="e.g. 450 mGy·cm"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono focus:border-sky-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Technologist Notes
+                </label>
+                <textarea
+                  rows={3}
+                  value={techNotes}
+                  onChange={(e) => setTechNotes(e.target.value)}
+                  placeholder="Patient tolerance, positioning notes, IV site, or image quality comments…"
+                  className="w-full rounded-lg border border-slate-300 p-2.5 focus:border-sky-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={closeCompleteModal}
+                  className="rounded-lg border border-slate-200 px-4 py-2 font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {uploadStage === 'uploading'
+                    ? `Uploading ${dicomFiles.length} DICOM${dicomFiles.length === 1 ? '' : 's'}…`
+                    : uploadStage === 'completing' || submitting
+                      ? 'Completing Exam…'
+                      : dicomFiles.length > 0
+                        ? `Upload ${dicomFiles.length} DICOM${dicomFiles.length === 1 ? '' : 's'} & Complete`
+                        : 'Confirm & Complete Exam'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       <ToastStack
         toasts={toasts}

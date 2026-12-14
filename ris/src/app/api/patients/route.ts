@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
 import { getDb, writeAuditLog } from '@/lib/db';
+import { emitHl7Message } from '@/lib/hl7';
 import type { Patient } from '@/lib/types';
 
 interface PatientListRow extends Patient {
@@ -132,6 +133,12 @@ export async function POST(req: NextRequest) {
       event_type: 'PATIENT_CREATED',
       actor_username: auth.user.username,
       details: `Registered patient ${patient.mrn} (${patient.legal_given_name} ${patient.legal_family_name})`,
+    });
+
+    emitHl7Message(db, {
+      type: 'ADT^A04',
+      patient,
+      actorUsername: auth.user.username,
     });
 
     return NextResponse.json({ patient }, { status: 201 });

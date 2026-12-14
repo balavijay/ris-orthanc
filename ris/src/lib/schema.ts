@@ -136,6 +136,45 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS ai_drafts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  record_id TEXT UNIQUE NOT NULL,
+  accession_number TEXT NOT NULL,
+  study_instance_uid TEXT,
+  model TEXT NOT NULL,
+  source TEXT NOT NULL,
+  overall_confidence INTEGER NOT NULL,
+  severity TEXT NOT NULL,
+  severity_reason TEXT NOT NULL,
+  critical_flag INTEGER NOT NULL DEFAULT 0,
+  findings_json TEXT NOT NULL,
+  impression TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  recommendation TEXT NOT NULL,
+  used_in_report INTEGER NOT NULL DEFAULT 0,
+  generated_by TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (record_id) REFERENCES radiology_orders(record_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS hl7_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  msg_type TEXT NOT NULL,
+  accession_number TEXT,
+  mrn TEXT,
+  ack_status TEXT NOT NULL,
+  raw_message TEXT NOT NULL,
+  actor_username TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_orders_mrn ON radiology_orders(mrn);
 CREATE INDEX IF NOT EXISTS idx_orders_accession ON radiology_orders(accession_number);
 CREATE INDEX IF NOT EXISTS idx_orders_modality ON radiology_orders(modality);
@@ -145,8 +184,50 @@ CREATE INDEX IF NOT EXISTS idx_orders_pacs_tier ON radiology_orders(pacs_tier);
 CREATE INDEX IF NOT EXISTS idx_encounters_mrn ON encounters(mrn);
 CREATE INDEX IF NOT EXISTS idx_reports_record ON radiology_reports(record_id);
 CREATE INDEX IF NOT EXISTS idx_reports_accession ON radiology_reports(accession_number);
+CREATE INDEX IF NOT EXISTS idx_ai_drafts_record ON ai_drafts(record_id);
+CREATE INDEX IF NOT EXISTS idx_ai_drafts_study_uid ON ai_drafts(study_instance_uid);
+CREATE INDEX IF NOT EXISTS idx_hl7_msg_type ON hl7_messages(msg_type);
+CREATE INDEX IF NOT EXISTS idx_hl7_ack_status ON hl7_messages(ack_status);
 `;
+
+function ensureColumn(
+  db: Database.Database,
+  tableName: string,
+  columnName: string,
+  columnDef: string
+): void {
+  const cols = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{
+    name: string;
+  }>;
+  if (!cols.some((c) => c.name === columnName)) {
+    db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnDef}`);
+  }
+}
 
 export function ensureSchema(db: Database.Database): void {
   db.exec(SCHEMA_SQL);
+
+  // Safe, idempotent migrations for existing SQLite databases
+  ensureColumn(db, 'radiology_orders', 'arrived_date_time', 'TEXT');
+  ensureColumn(db, 'radiology_orders', 'tech_images_acquired', 'INTEGER');
+  ensureColumn(db, 'radiology_orders', 'tech_contrast_used', 'TEXT');
+  ensureColumn(db, 'radiology_orders', 'tech_dose_dlp', 'TEXT');
+  ensureColumn(db, 'radiology_orders', 'tech_notes', 'TEXT');
+
+  ensureColumn(
+    db,
+    'radiology_reports',
+    'ai_assisted',
+    'INTEGER NOT NULL DEFAULT 0'
+  );
+  ensureColumn(
+    db,
+    'radiology_reports',
+    'critical_acknowledged',
+    'INTEGER NOT NULL DEFAULT 0'
+  );
+  ensureColumn(db, 'radiology_reports', 'critical_ack_by', 'TEXT');
+  ensureColumn(db, 'radiology_reports', 'critical_ack_at', 'TEXT');
+  ensureColumn(db, 'radiology_reports', 'distributed_channels', 'TEXT');
+  ensureColumn(db, 'radiology_reports', 'distributed_at', 'TEXT');
 }

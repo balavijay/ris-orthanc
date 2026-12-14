@@ -6,7 +6,9 @@ import {
   ClipboardCheck,
   FileClock,
   Lock,
+  Plug,
   RefreshCw,
+  Save,
   Search,
   ShieldCheck,
   UserPlus,
@@ -15,6 +17,7 @@ import {
 import { RoleBadge, formatDateTime } from '@/components/ClinicalBadges';
 import { ToastStack, type ToastMessage } from '@/components/Toast';
 import type {
+  AppSettings,
   AuditLog,
   Encounter,
   PublicUser,
@@ -58,6 +61,11 @@ export default function AdminPage() {
   });
   const [creatingUser, setCreatingUser] = useState(false);
 
+  // Integrations settings
+  const [pacsUrlTemplate, setPacsUrlTemplate] = useState('');
+  const [aiEndpointUrl, setAiEndpointUrl] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -78,7 +86,7 @@ export default function AdminPage() {
 
   const loadAdminData = useCallback(async () => {
     if (currentUser?.role !== 'ADMIN') return;
-    const [uRes, eRes, aRes] = await Promise.all([
+    const [uRes, eRes, aRes, sRes] = await Promise.all([
       fetch('/api/users', { cache: 'no-store' }),
       fetch(`/api/encounters?search=${encodeURIComponent(encSearch)}`, {
         cache: 'no-store',
@@ -87,6 +95,7 @@ export default function AdminPage() {
         `/api/audit-logs?tier=${encodeURIComponent(logTier)}&search=${encodeURIComponent(logSearch)}&limit=150`,
         { cache: 'no-store' }
       ),
+      fetch('/api/settings', { cache: 'no-store' }),
     ]);
 
     if (uRes.ok) {
@@ -100,6 +109,11 @@ export default function AdminPage() {
     if (aRes.ok) {
       const aj = await aRes.json();
       setLogs(aj.logs || []);
+    }
+    if (sRes.ok) {
+      const sj = (await sRes.json()) as AppSettings;
+      setPacsUrlTemplate(sj.pacs_url_template ?? '');
+      setAiEndpointUrl(sj.ai_endpoint_url ?? '');
     }
   }, [currentUser, encSearch, logSearch, logTier]);
 
@@ -183,6 +197,44 @@ export default function AdminPage() {
     }
   }
 
+  async function handleSaveIntegrations(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingSettings(true);
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pacs_url_template: pacsUrlTemplate.trim(),
+          ai_endpoint_url: aiEndpointUrl.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        pushToast({
+          type: 'error',
+          title: 'Failed to save integrations',
+          description: json.error || `HTTP ${res.status}`,
+        });
+        return;
+      }
+      setPacsUrlTemplate(json.pacs_url_template ?? '');
+      setAiEndpointUrl(json.ai_endpoint_url ?? '');
+      pushToast({
+        type: 'success',
+        title: 'Integrations Configuration Saved',
+        description: `PACS template: ${
+          json.pacs_url_template ? 'Custom URL' : 'Built-in PersistentVision'
+        } · AI agent: ${
+          json.ai_endpoint_url ? 'External Endpoint' : 'Built-in PersistAI RadAssist'
+        }`,
+      });
+      loadAdminData();
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
   if (!authChecked) {
     return (
       <div className="p-8 text-sm text-slate-500">
@@ -232,6 +284,88 @@ export default function AdminPage() {
           Refresh
         </button>
       </div>
+
+      {/* Integrations Configuration Card */}
+      <form
+        onSubmit={handleSaveIntegrations}
+        className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <Plug className="h-4 w-4 text-sky-600" />
+              Integrations Configuration
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Configure external PACS viewer deep-linking and external AI provisional reporting endpoints
+            </p>
+          </div>
+          <button
+            type="submit"
+            disabled={savingSettings}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {savingSettings ? 'Saving…' : 'Save Integrations'}
+          </button>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-4 text-xs lg:grid-cols-2">
+          <div>
+            <label
+              htmlFor="cfg-pacs-url-template"
+              className="mb-1 block font-semibold text-slate-700"
+            >
+              PACS Viewer URL Template
+            </label>
+            <input
+              id="cfg-pacs-url-template"
+              type="text"
+              value={pacsUrlTemplate}
+              onChange={(e) => setPacsUrlTemplate(e.target.value)}
+              placeholder="e.g. http://localhost:8042/persistent-vision/index.html?study={studyUid}"
+              className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 focus:border-sky-600 focus:bg-white focus:outline-none"
+            />
+            <p className="mt-1.5 text-[11px] text-slate-500">
+              Placeholders:{' '}
+              <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-slate-800">
+                {'{mrn}'}
+              </code>
+              ,{' '}
+              <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-slate-800">
+                {'{acc}'}
+              </code>
+              ,{' '}
+              <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-slate-800">
+                {'{studyUid}'}
+              </code>
+              . Leave blank to use the built-in Orthanc PersistentVision viewer.
+            </p>
+          </div>
+
+          <div>
+            <label
+              htmlFor="cfg-ai-endpoint-url"
+              className="mb-1 block font-semibold text-slate-700"
+            >
+              External AI Agent Endpoint URL
+            </label>
+            <input
+              id="cfg-ai-endpoint-url"
+              type="text"
+              value={aiEndpointUrl}
+              onChange={(e) => setAiEndpointUrl(e.target.value)}
+              placeholder="e.g. http://localhost:8000/provisional-report"
+              className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 focus:border-sky-600 focus:bg-white focus:outline-none"
+            />
+            <p className="mt-1.5 text-[11px] text-slate-500">
+              Optional <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-slate-800">POST JSON</code>{' '}
+              endpoint for provisional draft generation. Leave blank to use the built-in{' '}
+              <span className="font-semibold text-slate-700">PersistAI RadAssist</span> engine.
+            </p>
+          </div>
+        </div>
+      </form>
 
       {/* Sub-navigation Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">

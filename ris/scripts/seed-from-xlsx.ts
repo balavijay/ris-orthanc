@@ -9,7 +9,14 @@ import {
   nowIso,
 } from '../src/lib/date-utils';
 import { closeDb, createDbConnection, resolveDbPath } from '../src/lib/db';
-import type { PacsTier } from '../src/lib/types';
+import { emitHl7Message } from '../src/lib/hl7';
+import type {
+  Hl7MessageType,
+  PacsTier,
+  Patient,
+  RadiologyOrder,
+  RadiologyReport,
+} from '../src/lib/types';
 
 type ExcelRow = Record<string, string | number | null | undefined>;
 
@@ -429,6 +436,72 @@ async function main() {
       `Seeded 4 users, 50 patients, 50 encounters, 50 orders (ARCHIVE=${archiveCount}, ACTIVE=${activeCount}, NONE=${noneCount}), ${reportCount} reports from radiology_orders_synthetic_data_2.xlsx`,
       seedNow
     );
+
+    const insertSetting = db.prepare(`
+      INSERT OR IGNORE INTO app_settings (key, value, updated_by, updated_at)
+      VALUES (?, ?, 'system', ?)
+    `);
+    insertSetting.run('pacs_url_template', '', seedNow);
+    insertSetting.run('ai_endpoint_url', '', seedNow);
+
+    const hl7Count = (
+      db.prepare('SELECT COUNT(*) AS cnt FROM hl7_messages').get() as {
+        cnt: number;
+      }
+    ).cnt;
+
+    if (hl7Count === 0) {
+      const sampleOrders = db
+        .prepare('SELECT * FROM radiology_orders ORDER BY order_date_time ASC LIMIT 12')
+        .all() as RadiologyOrder[];
+
+      const hl7Sequence: Array<{
+        type: Hl7MessageType;
+        forceStatus?: string;
+      }> = [
+        { type: 'ADT^A04' },
+        { type: 'ORM^O01' },
+        { type: 'SIU^S12' },
+        { type: 'ORU^R01' },
+        { type: 'ADT^A04' },
+        { type: 'ORM^O01', forceStatus: 'AE – Error' },
+        { type: 'SIU^S12' },
+        { type: 'ORU^R01' },
+        { type: 'ADT^A04' },
+        { type: 'ORM^O01' },
+        { type: 'SIU^S12', forceStatus: 'AE – Error' },
+        { type: 'ORU^R01' },
+      ];
+
+      hl7Sequence.forEach((spec, idx) => {
+        const order = sampleOrders[idx % sampleOrders.length];
+        if (!order) return;
+        const patient = db
+          .prepare('SELECT * FROM patients WHERE mrn = ? LIMIT 1')
+          .get(order.mrn) as Patient | undefined;
+        const report =
+          spec.type === 'ORU^R01'
+            ? (db
+                .prepare('SELECT * FROM radiology_reports WHERE record_id = ? LIMIT 1')
+                .get(order.record_id) as RadiologyReport | undefined) || {
+                accession_number: order.accession_number,
+                findings: 'Preliminary diagnostic imaging evaluation recorded.',
+                impression: 'Correlate clinically.',
+                report_status: 'Preliminary',
+                critical_finding_flag: 0,
+              }
+            : null;
+
+        emitHl7Message(db, {
+          type: spec.type,
+          order,
+          patient: patient ?? null,
+          report,
+          actorUsername: 'system',
+          forceStatus: spec.forceStatus ?? null,
+        });
+      });
+    }
   });
 
   runSeed();

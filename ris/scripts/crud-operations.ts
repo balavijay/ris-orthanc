@@ -350,6 +350,10 @@ export interface UpdateExecutionInput {
   transport_mode?: string | null;
   performed_start_date_time?: string | null;
   performed_end_date_time?: string | null;
+  tech_images_acquired?: number | null;
+  tech_contrast_used?: string | null;
+  tech_dose_dlp?: string | null;
+  tech_notes?: string | null;
   actor_username?: string | null;
 }
 
@@ -397,6 +401,10 @@ export function updateExamExecution(
         transport_mode = COALESCE(?, transport_mode),
         performed_start_date_time = ?,
         performed_end_date_time = ?,
+        tech_images_acquired = COALESCE(?, tech_images_acquired),
+        tech_contrast_used = COALESCE(?, tech_contrast_used),
+        tech_dose_dlp = COALESCE(?, tech_dose_dlp),
+        tech_notes = COALESCE(?, tech_notes),
         last_updated_date_time = ?
     WHERE record_id = ?
   `).run(
@@ -411,6 +419,10 @@ export function updateExamExecution(
     input.transport_mode ?? null,
     perfStart ?? null,
     perfEnd ?? null,
+    input.tech_images_acquired ?? null,
+    input.tech_contrast_used ?? null,
+    input.tech_dose_dlp ?? null,
+    input.tech_notes ?? null,
     ts,
     recordId
   );
@@ -440,6 +452,7 @@ export interface UpsertReportInput {
   impression?: string | null;
   critical_finding_flag?: number | boolean;
   report_status?: 'Draft' | 'Preliminary' | 'Final';
+  ai_assisted?: number | boolean;
   actor_username?: string | null;
 }
 
@@ -465,6 +478,12 @@ export function upsertRadiologyReport(
         ? 1
         : 0
       : existing?.critical_finding_flag ?? 0;
+  const aiAssisted =
+    input.ai_assisted !== undefined
+      ? input.ai_assisted
+        ? 1
+        : 0
+      : existing?.ai_assisted ?? 0;
 
   const signedDateTime =
     status === 'Final'
@@ -482,7 +501,8 @@ export function upsertRadiologyReport(
           impression = COALESCE(?, impression),
           critical_finding_flag = ?,
           report_status = ?,
-          signed_date_time = ?
+          signed_date_time = ?,
+          ai_assisted = ?
       WHERE report_id = ?
     `).run(
       input.radiologist_id ?? null,
@@ -494,6 +514,7 @@ export function upsertRadiologyReport(
       criticalFlag,
       status,
       signedDateTime,
+      aiAssisted,
       existing.report_id
     );
   } else {
@@ -501,8 +522,8 @@ export function upsertRadiologyReport(
       INSERT INTO radiology_reports (
         report_id, record_id, accession_number, radiologist_id, radiologist_name,
         clinical_history, technique, findings, impression, critical_finding_flag,
-        report_status, signed_date_time
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        report_status, signed_date_time, ai_assisted
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       reportId,
       order.record_id,
@@ -515,8 +536,15 @@ export function upsertRadiologyReport(
       input.impression ?? null,
       criticalFlag,
       status,
-      signedDateTime
+      signedDateTime,
+      aiAssisted
     );
+  }
+
+  if (aiAssisted) {
+    db.prepare(
+      'UPDATE ai_drafts SET used_in_report = 1 WHERE record_id = ?'
+    ).run(order.record_id);
   }
 
   // Sync order result_status when report reaches Preliminary or Final

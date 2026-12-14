@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
 import { getDb, writeAuditLog } from '@/lib/db';
+import { emitHl7Message } from '@/lib/hl7';
 import { syncOrderToActiveMwl } from '@/lib/pacs-client';
 import {
   getOrderWithContextById,
@@ -86,6 +87,7 @@ export async function POST(req: NextRequest) {
       laterality?: string;
       clinical_indication?: string;
       priority?: string;
+      order_status?: string;
       contrast_planned?: string;
       allergy_status?: string;
       contrast_reaction_history?: string;
@@ -138,7 +140,7 @@ export async function POST(req: NextRequest) {
         laterality: body.laterality,
         clinical_indication: body.clinical_indication,
         priority: body.priority || 'Routine',
-        order_status: 'Scheduled',
+        order_status: body.order_status || 'Scheduled',
         ordering_provider_id: auth.user.provider_or_tech_id || 'PRV-4410',
         ordering_provider_name: auth.user.full_name,
         contrast_planned: body.contrast_planned || 'N',
@@ -155,6 +157,13 @@ export async function POST(req: NextRequest) {
       },
       db
     );
+
+    emitHl7Message(db, {
+      type: 'ORM^O01',
+      order: created,
+      patient,
+      actorUsername: auth.user.username,
+    });
 
     const mwlSync = await syncOrderToActiveMwl(created, patient);
     writeAuditLog(db, {

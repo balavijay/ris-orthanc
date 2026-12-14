@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
 import { getDb } from '@/lib/db';
+import { emitHl7Message } from '@/lib/hl7';
 import {
+  getAiDraftMapByRecordIds,
   hydrateOrderRow,
   hydrateReportRow,
   ORDER_WITH_CONTEXT_SELECT,
   REPORT_WITH_CONTEXT_SELECT,
 } from '@/lib/queries';
+import type { Patient, RadiologyOrder } from '@/lib/types';
 import { upsertRadiologyReport } from '../../../../scripts/crud-operations';
 
 export async function GET(req: NextRequest) {
@@ -95,8 +98,21 @@ export async function GET(req: NextRequest) {
             `)
             .all(...pendingParams) as Parameters<typeof hydrateOrderRow>[0][]);
 
-  const reports = rawReports.map(hydrateReportRow);
-  const pendingOrders = rawPendingOrders.map(hydrateOrderRow);
+  const recordIds = Array.from(
+    new Set([
+      ...rawReports.map((r) => r.record_id),
+      ...rawPendingOrders.map((o) => o.record_id),
+    ])
+  );
+  const draftMap = getAiDraftMapByRecordIds(db, recordIds);
+
+  const reports = rawReports.map((r) =>
+    hydrateReportRow(r, draftMap.get(r.record_id) ?? null)
+  );
+  const pendingOrders = rawPendingOrders.map((o) => ({
+    ...hydrateOrderRow(o),
+    ai_draft: draftMap.get(o.record_id) ?? null,
+  }));
 
   return NextResponse.json({
     reports,
@@ -125,6 +141,7 @@ export async function POST(req: NextRequest) {
       impression?: string;
       critical_finding_flag?: boolean | number;
       report_status?: 'Draft' | 'Preliminary' | 'Final';
+      ai_assisted?: boolean | number;
     };
 
     if (!body.record_id?.trim()) {
@@ -146,6 +163,7 @@ export async function POST(req: NextRequest) {
         impression: body.impression,
         critical_finding_flag: body.critical_finding_flag,
         report_status: body.report_status || 'Draft',
+        ai_assisted: body.ai_assisted,
         actor_username: auth.user.username,
       },
       db
@@ -158,12 +176,36 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (
+      report.report_status === 'Preliminary' ||
+      report.report_status === 'Final'
+    ) {
+      const order = db
+        .prepare('SELECT * FROM radiology_orders WHERE record_id = ? LIMIT 1')
+        .get(report.record_id) as RadiologyOrder | undefined;
+      const patient = order
+        ? (db
+            .prepare('SELECT * FROM patients WHERE mrn = ? LIMIT 1')
+            .get(order.mrn) as Patient | undefined)
+        : undefined;
+      if (order) {
+        emitHl7Message(db, {
+          type: 'ORU^R01',
+          order,
+          patient: patient ?? null,
+          report,
+          actorUsername: auth.user.username,
+        });
+      }
+    }
+
     const row = db
       .prepare(`${REPORT_WITH_CONTEXT_SELECT} WHERE r.report_id = ? LIMIT 1`)
       .get(report.report_id) as Parameters<typeof hydrateReportRow>[0];
+    const draftMap = getAiDraftMapByRecordIds(db, [report.record_id]);
 
     return NextResponse.json(
-      { report: hydrateReportRow(row) },
+      { report: hydrateReportRow(row, draftMap.get(report.record_id) ?? null) },
       { status: 201 }
     );
   } catch (err) {

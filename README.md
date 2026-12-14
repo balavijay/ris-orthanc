@@ -10,7 +10,7 @@ For full system diagrams, SQLite schema, Verified Move sequence, deterministic E
 
 | Project | Folder | Description | Documentation |
 | :--- | :--- | :--- | :--- |
-| **1. RIS Clinical Portal** | [`ris/`](ris/) | Next.js 15 App Router + TypeScript + Tailwind CSS + SQLite (`better-sqlite3` WAL) clinical RIS portal & PACS orchestrator | [`ris/README.md`](ris/README.md) |
+| **1. RIS Clinical Portal** | [`ris/`](ris/) | Next.js 15 App Router + TypeScript + Tailwind CSS + SQLite (`better-sqlite3` WAL) clinical RIS portal, **PersistAI RadAssist**, Scheduling/Arrival Desk, HL7 v2.5 Monitor & PACS orchestrator | [`ris/README.md`](ris/README.md) |
 | **2. Orthanc Active PACS** | [`orthanc-active/`](orthanc-active/) | Pure-Python Orthanc-compatible hot-tier PACS (`StorageCompression: false`), DICOM TCP (`C-ECHO`/`C-STORE`/`C-FIND` MWL), REST/DICOMweb, `STABLE_STUDY` webhooks, `/login` cookie auth, Explorer UI & PersistentVision Web DICOM Viewer | [`orthanc-active/README.md`](orthanc-active/README.md) |
 | **3. Orthanc Archive PACS** | [`orthanc-archive/`](orthanc-archive/) | Pure-Python Orthanc-compatible cold-tier PACS with `zlib` compression (`StorageCompression: true`), Peer federation, `/login` cookie auth, Explorer UI & PersistentVision Web DICOM Viewer | [`orthanc-archive/README.md`](orthanc-archive/README.md) |
 
@@ -127,9 +127,19 @@ python orthanc-archive/scripts/seed_synthetic_pacs.py --echo
 ```
 
 Expected seeded counts:
-- **RIS (`ris/data/ris.db`)**: `4` users, `50` patients, `50` encounters, `50` orders (`10 ARCHIVE`, `29 ACTIVE`, `11 NONE`), `36` reports (`31 Final`, `5 Preliminary`).
+- **RIS (`ris/data/ris.db`)**: `4` users, `50` patients, `50` encounters, `50` orders (`10 ARCHIVE`, `29 ACTIVE`, `11 NONE`), `36` reports (`31 Final`, `5 Preliminary`), `12` HL7 v2.5 messages (`10 AA – Accepted`, `2 AE – Error`), `2` `app_settings` keys (`pacs_url_template`, `ai_endpoint_url`).
 - **Orthanc Active (`orthanc-active/orthanc-storage/`)**: `29` uncompressed studies + `12` `.wl` files in `orthanc-active/worklists/`.
 - **Orthanc Archive (`orthanc-archive/orthanc-storage/`)**: `10` earliest `Final` studies stored with `zlib` compression.
+
+---
+
+## Key PersistRIS v2 Capabilities & AI Insights Bridge
+
+- **Scheduling & Patient Arrival Desk (`/schedule`):** Unscheduled order queue, 30-minute visual Room / AE Title schedule grid (`07:00`–`21:30`) with `409` slot-conflict checks, live `.wl` MWL + `SIU^S12` emission (`POST /api/schedule`), and technologist `Arrived` check-in with `ORM^O01` (`PATCH /api/schedule`).
+- **HL7 v2.5 Interface Monitor (`/hl7`):** Live feed of `ADT^A04`, `ORM^O01`, `SIU^S12`, and `ORU^R01` messages with segment viewer (`MSH`/`PID`/`ORC`/`OBR`/`SCH`/`OBX`) and one-click resend (`POST /api/hl7/[id]/resend`) for `AE – Error` messages.
+- **PersistAI RadAssist & Report Distribution (`/reports`):** Side-by-side provisional AI draft generator (`POST /api/ai/provisional-report` persisted to `ai_drafts`, or external AI endpoint configured in `/admin`), confidence ring & per-finding insertion (`ai_assisted` provenance), **Sign & Next**, **Prior Exams**, printable report modal, **Critical Acknowledgement** (`/api/reports/[reportId]/acknowledge`), and **Distribute Report** (`/api/reports/[reportId]/distribute` emitting `ORU^R01`).
+- **Admin Integrations (`/admin`):** Configurable **PACS Viewer URL Template** (`{mrn}`, `{acc}`, `{studyUid}`) and **External AI Agent Endpoint URL** (`GET/PUT /api/settings`).
+- **Live RIS → PersistentVision AI Insights Bridge:** Opening a study in PersistentVision (`V.open(uid)`) calls `ORTHANC.fetchAiInsight(uid)` → `GET /ris-sync/ai-insight/{studyUid}` on Orthanc (`:8042` / `:8043`), which proxies via Basic Auth (`ris_service`) to RIS `GET /api/ai/study-insight/{studyUid}` and populates the PersistentVision **AI Insights** panel (`Summary`, `Severity`, `Recommendation`, `Reason`) with automatic `{"status": "fallback"}` resilience if RIS is offline or no draft exists.
 
 ---
 

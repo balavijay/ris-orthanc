@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
 import { nowIso } from '@/lib/date-utils';
 import { getDb, writeAuditLog } from '@/lib/db';
+import { emitHl7Message } from '@/lib/hl7';
 import {
   deleteOrderFromActiveMwl,
   getViewerUrls,
@@ -56,7 +57,10 @@ export async function GET(
     encounter: encounter ? { ...encounter } : null,
     report: report ? { ...report } : null,
     audit_logs: auditLogs.map((l) => ({ ...l })),
-    viewer_urls: getViewerUrls(order.pacs_tier, order.study_instance_uid),
+    viewer_urls: getViewerUrls(order.pacs_tier, order.study_instance_uid, null, {
+      mrn: order.mrn,
+      accessionNumber: order.accession_number,
+    }),
   };
 
   return NextResponse.json(payload);
@@ -191,6 +195,12 @@ export async function DELETE(
   if (!result.order) {
     return NextResponse.json({ error: 'Order not found' }, { status: 404 });
   }
+
+  emitHl7Message(db, {
+    type: 'ORM^O01',
+    order: result.order,
+    actorUsername: auth.user.username,
+  });
 
   const mwlSync = await deleteOrderFromActiveMwl(
     result.order.accession_number

@@ -21,9 +21,34 @@ export async function PATCH(
     pregnancy_screening_status?: string;
     accessibility_needs?: string;
     transport_mode?: string;
+    tech_images_acquired?: number | null;
+    tech_contrast_used?: string | null;
+    tech_dose_dlp?: string | null;
+    tech_notes?: string | null;
   };
 
   const db = getDb();
+  if (body.action === 'START') {
+    const existing = db
+      .prepare('SELECT order_status FROM radiology_orders WHERE record_id = ? LIMIT 1')
+      .get(recordId) as { order_status: string } | undefined;
+    if (!existing) {
+      return NextResponse.json({ error: 'Order not found' }, { status: 404 });
+    }
+    if (
+      existing.order_status !== 'Scheduled' &&
+      existing.order_status !== 'Arrived' &&
+      existing.order_status !== 'In Progress'
+    ) {
+      return NextResponse.json(
+        {
+          error: `Cannot start exam from status '${existing.order_status}' (must be Scheduled or Arrived)`,
+        },
+        { status: 400 }
+      );
+    }
+  }
+
   const updated = updateExamExecution(
     recordId,
     {
@@ -35,6 +60,14 @@ export async function PATCH(
       pregnancy_screening_status: body.pregnancy_screening_status,
       accessibility_needs: body.accessibility_needs,
       transport_mode: body.transport_mode,
+      tech_images_acquired:
+        body.tech_images_acquired !== undefined &&
+        body.tech_images_acquired !== null
+          ? Number(body.tech_images_acquired)
+          : undefined,
+      tech_contrast_used: body.tech_contrast_used,
+      tech_dose_dlp: body.tech_dose_dlp,
+      tech_notes: body.tech_notes,
       actor_username: auth.user.username,
     },
     db

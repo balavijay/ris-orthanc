@@ -2,7 +2,13 @@ export type UserRole = 'ADMIN' | 'DOCTOR' | 'TECHNOLOGIST' | 'RADIOLOGIST';
 
 export type PacsTier = 'ACTIVE' | 'ARCHIVE' | 'NONE';
 
-export type OrderStatus = 'Completed' | 'In Progress' | 'Scheduled' | 'Cancelled';
+export type OrderStatus =
+  | 'Ordered'
+  | 'Scheduled'
+  | 'Arrived'
+  | 'In Progress'
+  | 'Completed'
+  | 'Cancelled';
 
 export type ResultStatus = 'Final' | 'Preliminary' | 'Pending' | 'Scheduled' | 'Cancelled';
 
@@ -123,6 +129,11 @@ export interface RadiologyOrder {
   pacs_tier: PacsTier;
   pacs_instance_count: number;
   pacs_last_synced_at: string | null;
+  arrived_date_time: string | null;
+  tech_images_acquired: number | null;
+  tech_contrast_used: string | null;
+  tech_dose_dlp: string | null;
+  tech_notes: string | null;
 }
 
 export interface ViewerUrls {
@@ -147,6 +158,7 @@ export interface RadiologyOrderWithContext extends RadiologyOrder {
   report_status: ReportStatus | string | null;
   critical_finding_flag: number | null;
   signed_date_time: string | null;
+  ai_draft?: AiDraft | null;
   viewer_urls: ViewerUrls;
 }
 
@@ -163,6 +175,12 @@ export interface RadiologyReport {
   critical_finding_flag: number;
   report_status: ReportStatus | string;
   signed_date_time: string | null;
+  ai_assisted: number;
+  critical_acknowledged: number;
+  critical_ack_by: string | null;
+  critical_ack_at: string | null;
+  distributed_channels: string | null;
+  distributed_at: string | null;
 }
 
 export interface RadiologyReportWithContext extends RadiologyReport {
@@ -184,7 +202,70 @@ export interface RadiologyReportWithContext extends RadiologyReport {
   allergy_status: string | null;
   contrast_planned: string | null;
   performed_end_date_time: string | null;
+  ai_draft?: AiDraft | null;
   viewer_urls: ViewerUrls;
+}
+
+export type AiSeverity = 'Critical' | 'High' | 'Moderate' | 'Low';
+
+export interface AiFinding {
+  text: string;
+  conf: number;
+  type: 'abnormal' | 'normal';
+}
+
+export interface AiDraft {
+  id: number;
+  record_id: string;
+  accession_number: string;
+  study_instance_uid: string | null;
+  model: string;
+  source: string;
+  overall_confidence: number;
+  severity: AiSeverity | string;
+  severity_reason: string;
+  critical_flag: number;
+  findings_json: string;
+  findings: AiFinding[];
+  impression: string;
+  summary: string;
+  recommendation: string;
+  used_in_report: number;
+  generated_by: string | null;
+  created_at: string;
+}
+
+export type Hl7MessageType = 'ADT^A04' | 'ORM^O01' | 'SIU^S12' | 'ORU^R01';
+
+export interface Hl7Message {
+  id: number;
+  msg_type: Hl7MessageType | string;
+  accession_number: string | null;
+  mrn: string | null;
+  ack_status: string;
+  raw_message: string;
+  actor_username: string | null;
+  created_at: string;
+}
+
+export interface AppSettings {
+  pacs_url_template: string;
+  ai_endpoint_url: string;
+}
+
+export interface ScheduleRoom {
+  room: string;
+  ae_title: string;
+  modalities: string[];
+}
+
+export interface ScheduleResponse {
+  date: string;
+  unscheduled: RadiologyOrderWithContext[];
+  dayOrders: RadiologyOrderWithContext[];
+  rooms: ScheduleRoom[];
+  allRooms: ScheduleRoom[];
+  availableDates: Array<{ date: string; count: number }>;
 }
 
 export interface AuditLog {
@@ -257,6 +338,10 @@ export interface DashboardResponse {
     activePacsStudies: number;
     archivePacsStudies: number;
     criticalFindings: number;
+    aiDraftsCount: number;
+    criticalResultsCount: number;
+    hl7TotalCount: number;
+    hl7ErrorCount: number;
   };
   modalityBreakdown: Array<{ modality: string; count: number }>;
   facilityBreakdown: Array<{ facility_code: string; facility_name: string; count: number }>;
