@@ -33,7 +33,7 @@ const PERSONAS: PersonaPreset[] = [
     role: 'RADIOLOGIST',
     department: 'Diagnostic Radiology · RAD-901',
     badgeColor: 'bg-sky-700 text-white',
-    description: 'Read studies, sign reports, launch Stone/OHIF, manage PACS tiering',
+    description: 'Read studies, sign reports, launch PersistentVision/OHIF, manage PACS tiering',
     icon: Activity,
   },
   {
@@ -157,7 +157,7 @@ export default function LoginPage() {
               <p className="font-semibold text-cyan-300">Active PACS Tier</p>
               <p className="mt-1 text-slate-400">
                 ORTHANC_ACTIVE · Ports 8042 / 4242 · Uncompressed diagnostic
-                cache + Stone/OHIF
+                cache + PersistentVision/OHIF
               </p>
             </div>
             <div className="rounded-lg border border-slate-800 bg-slate-800/40 p-3.5">

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Starts Orthanc Active (8042/4242), Orthanc Archive (8043/4243), and RIS Next.js (3000) locally without Docker.
+  Starts Orthanc Active (8042/4242), Orthanc Archive (8043/4243), and RIS Next.js (3006) locally without Docker.
 .PARAMETER Dev
   Start RIS in Next.js dev mode (`npm.cmd run dev`) instead of production (`npm.cmd run start`).
 #>
@@ -72,7 +72,7 @@ $NextSubCmd = if ($Dev) { "dev" } else { "start" }
 $RisPid = Start-BgProcess `
     -Name "ris" `
     -FilePath "node" `
-    -ArgumentList @("node_modules\next\dist\bin\next", $NextSubCmd, "-p", "3000") `
+    -ArgumentList @("node_modules\next\dist\bin\next", $NextSubCmd, "-p", "3006") `
     -WorkingDirectory $RisDir
 
 $PidMap = @{
@@ -104,11 +104,11 @@ function Wait-HttpPort {
 
 Wait-HttpPort -Port 8042 -Label "orthanc-active" | Out-Null
 Wait-HttpPort -Port 8043 -Label "orthanc-archive" | Out-Null
-Wait-HttpPort -Port 3000 -Label "ris" | Out-Null
+Wait-HttpPort -Port 3006 -Label "ris" | Out-Null
 
 Write-Host ""
 Write-Host "All 3 services started without Docker:" -ForegroundColor Cyan
-Write-Host "  Project 1 (RIS Portal)     : http://localhost:3000"
+Write-Host "  Project 1 (RIS Portal)     : http://localhost:3006"
 Write-Host "  Project 2 (Orthanc Active) : http://localhost:8042/ui/app/  (DICOM 4242, AET ORTHANC_ACTIVE)"
 Write-Host "  Project 3 (Orthanc Archive): http://localhost:8043/ui/app/  (DICOM 4243, AET ORTHANC_ARCHIVE)"
 Write-Host ""

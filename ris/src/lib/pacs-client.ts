@@ -51,7 +51,7 @@ export function getViewerUrls(
 ): ViewerUrls {
   if (!tier || tier === 'NONE') {
     return {
-      stoneViewerUrl: null,
+      persistentViewerUrl: null,
       ohifViewerUrl: null,
       explorerUrl: null,
     };
@@ -62,8 +62,8 @@ export function getViewerUrls(
   const uid = studyInstanceUid?.trim();
 
   return {
-    stoneViewerUrl: uid
-      ? `${base}/stone-webviewer/index.html?study=${encodeURIComponent(uid)}`
+    persistentViewerUrl: uid
+      ? `${base}/persistent-vision/index.html?study=${encodeURIComponent(uid)}`
       : null,
     ohifViewerUrl: uid
       ? `${base}/ohif/viewer?StudyInstanceUIDs=${encodeURIComponent(uid)}`

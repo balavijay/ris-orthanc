@@ -11,7 +11,7 @@
   "DicomCheckCalledAet": false,
   "RemoteAccessAllowed": true,
   "AuthenticationEnabled": true,
-  "RisWebhookUrl": "http://127.0.0.1:3000/api/pacs/webhook",
+  "RisWebhookUrl": "http://127.0.0.1:3006/api/pacs/webhook",
   "RegisteredUsers": {
     "admin": "Admin@123",
     "radiologist": "Radio@123",
@@ -32,7 +32,7 @@
     "StudiesMetadata": "Full",
     "SeriesMetadata": "Full"
   },
-  "StoneWebViewer": {
+  "PersistentVision": {
     "Enable": true
   },
   "OHIF": {

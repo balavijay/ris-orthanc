@@ -11,7 +11,9 @@ from __future__ import annotations
 import base64
 from datetime import datetime, timezone
 import hashlib
+import hmac
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
@@ -38,12 +40,17 @@ import requests
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = PROJECT_DIR / "config" / "orthanc.json"
+PERSISTENT_VISION_PATH = PROJECT_DIR / "viewer" / "persistent_vision.html"
 
 
 def load_config() -> dict:
     with CONFIG_PATH.open("r", encoding="utf-8") as fh:
         cfg = json.load(fh)
     return cfg
+
+
+def load_persistent_vision_html() -> str:
+    return PERSISTENT_VISION_PATH.read_text(encoding="utf-8")
 
 
 def resolve_project_path(raw_path: str, default_rel: str) -> Path:
@@ -119,7 +126,7 @@ class PacsStore:
         self.storage_compression = bool(cfg.get("StorageCompression", False))
         self.registered_users: dict[str, str] = dict(cfg.get("RegisteredUsers", {}))
         self.orthanc_peers: dict[str, dict] = dict(cfg.get("OrthancPeers", {}))
-        self.webhook_url = cfg.get("RisWebhookUrl", "http://127.0.0.1:3000/api/pacs/webhook")
+        self.webhook_url = cfg.get("RisWebhookUrl", "http://127.0.0.1:3006/api/pacs/webhook")
 
         self.storage_dir = resolve_project_path(cfg.get("StorageDirectory", "./orthanc-storage"), "./orthanc-storage")
         self.index_dir = resolve_project_path(cfg.get("IndexDirectory", "./orthanc-storage"), "./orthanc-storage")
@@ -143,6 +150,39 @@ class PacsStore:
 
         self._webhook_timers: dict[str, threading.Timer] = {}
         self._timer_lock = threading.Lock()
+        seed_material = "|".join(
+            [self.dicom_aet, self.tier]
+            + [f"{u}:{p}" for u, p in sorted(self.registered_users.items())]
+        )
+        self._session_secret = hashlib.sha256(seed_material.encode("utf-8")).digest()
+
+    def create_session_token(self, username: str, ttl_seconds: int = 86400) -> str:
+        payload = {"u": username, "exp": int(time.time()) + ttl_seconds}
+        raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+        sig = hmac.new(self._session_secret, b64.encode("ascii"), hashlib.sha256).hexdigest()
+        return f"{b64}.{sig}"
+
+    def verify_session_token(self, token: str) -> str | None:
+        if not token or "." not in token:
+            return None
+        try:
+            b64, sig = token.split(".", 1)
+            expected = hmac.new(
+                self._session_secret, b64.encode("ascii"), hashlib.sha256
+            ).hexdigest()
+            if not hmac.compare_digest(sig, expected):
+                return None
+            padded = b64 + "=" * (-len(b64) % 4)
+            payload = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+            if int(payload.get("exp", 0)) < int(time.time()):
+                return None
+            username = str(payload.get("u") or "")
+            if username and username in self.registered_users:
+                return username
+        except Exception:
+            return None
+        return None
 
     def _init_schema(self) -> None:
         self.conn.executescript(
@@ -702,6 +742,224 @@ def start_dicom_server(store: PacsStore) -> AE:
     return ae
 
 
+LOGIN_HTML = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sign In — __TITLE__</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --card: #ffffff;
+    --navy: #0f172a;
+    --slate: #334155;
+    --muted: #64748b;
+    --border: #cbd5e1;
+    --sky: #0284c7;
+    --accent: __ACCENT__;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(circle at top right, #1e293b 0%, #0f172a 60%, #020617 100%);
+    color: var(--navy);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .shell {
+    width: 100%;
+    max-width: 820px;
+    display: grid;
+    grid-template-columns: 1.1fr 0.9fr;
+    gap: 20px;
+  }
+  @media (max-width: 740px) { .shell { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--card);
+    border-radius: 14px;
+    padding: 28px;
+    box-shadow: 0 24px 50px rgba(0, 0, 0, 0.35);
+    border-top: 4px solid var(--accent);
+  }
+  .header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+  .header h1 { margin: 0; font-size: 20px; font-weight: 700; }
+  .badge {
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    background: var(--accent);
+    color: #fff;
+  }
+  .sub { font-size: 13px; color: var(--muted); margin-bottom: 20px; }
+  label { display: block; font-size: 12px; font-weight: 600; color: var(--slate); margin-bottom: 6px; }
+  input {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 14px;
+    margin-bottom: 14px;
+    outline: none;
+  }
+  input:focus { border-color: var(--sky); box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15); }
+  .btn-submit {
+    width: 100%;
+    padding: 11px 16px;
+    border: none;
+    border-radius: 8px;
+    background: var(--navy);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .btn-submit:hover { background: #1e293b; }
+  .btn-submit:disabled { opacity: 0.6; cursor: wait; }
+  .error {
+    display: none;
+    background: #fff1f2;
+    border: 1px solid #fecdd3;
+    color: #be123c;
+    padding: 10px 12px;
+    border-radius: 8px;
+    font-size: 13px;
+    margin-bottom: 14px;
+  }
+  .personas {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 14px;
+    padding: 24px;
+    color: #f8fafc;
+  }
+  .personas h2 { margin: 0 0 6px 0; font-size: 15px; }
+  .personas p { margin: 0 0 14px 0; font-size: 12px; color: #94a3b8; }
+  .persona-btn {
+    width: 100%;
+    text-align: left;
+    background: rgba(15, 23, 42, 0.7);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    color: #f8fafc;
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .persona-btn:hover { background: rgba(30, 41, 59, 0.95); border-color: #38bdf8; }
+  .persona-role { font-size: 11px; color: #38bdf8; font-weight: 700; }
+  .persona-name { font-size: 13px; font-weight: 600; }
+  .persona-creds { font-family: ui-monospace, monospace; font-size: 11px; color: #cbd5e1; }
+  .footer-links { margin-top: 16px; display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  .footer-links a { color: var(--sky); text-decoration: none; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <section class="card">
+    <div class="header">
+      <h1>__TITLE__</h1>
+      <span class="badge">__TIER__</span>
+    </div>
+    <div class="sub">Web PACS Explorer &amp; DICOM Viewer Sign-In &middot; AET: <strong>__AET__</strong> (Port __HTTP_PORT__ / DICOM __DICOM_PORT__)</div>
+
+    <div class="error" id="errBox"></div>
+
+    <form id="loginForm" onsubmit="submitLogin(event)">
+      <label for="username">Username</label>
+      <input id="username" name="username" autocomplete="username" placeholder="e.g. radiologist" required />
+
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Enter password" required />
+
+      <button class="btn-submit" id="submitBtn" type="submit">Sign In to PACS</button>
+    </form>
+
+    <div class="footer-links">
+      <span>Cookie session &middot; Basic Auth also supported for APIs</span>
+      <a href="http://localhost:3006" target="_blank">Open RIS Portal &rarr;</a>
+    </div>
+  </section>
+
+  <aside class="personas">
+    <h2>Quick-Fill Clinical Accounts</h2>
+    <p>Same credentials as the RIS Portal (`http://localhost:3006`). Click any persona to fill and sign in:</p>
+    <button type="button" class="persona-btn" onclick="quickLogin('radiologist','Radio@123')">
+      <div><div class="persona-role">RADIOLOGIST</div><div class="persona-name">Dr. Victor Sterling</div></div>
+      <div class="persona-creds">radiologist / Radio@123</div>
+    </button>
+    <button type="button" class="persona-btn" onclick="quickLogin('admin','Admin@123')">
+      <div><div class="persona-role">ADMIN</div><div class="persona-name">Sarah Jenkins</div></div>
+      <div class="persona-creds">admin / Admin@123</div>
+    </button>
+    <button type="button" class="persona-btn" onclick="quickLogin('doctor','Doctor@123')">
+      <div><div class="persona-role">DOCTOR</div><div class="persona-name">Dr. Aris Thorne</div></div>
+      <div class="persona-creds">doctor / Doctor@123</div>
+    </button>
+    <button type="button" class="persona-btn" onclick="quickLogin('technologist','Tech@123')">
+      <div><div class="persona-role">TECHNOLOGIST</div><div class="persona-name">Alex Rivera</div></div>
+      <div class="persona-creds">technologist / Tech@123</div>
+    </button>
+  </aside>
+</div>
+
+<script>
+function getSafeNext() {
+  const raw = new URLSearchParams(location.search).get('next') || '/ui/app/';
+  if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+  return '/ui/app/';
+}
+
+async function doLogin(username, password) {
+  const errBox = document.getElementById('errBox');
+  const btn = document.getElementById('submitBtn');
+  errBox.style.display = 'none';
+  btn.disabled = true;
+  try {
+    const res = await fetch('/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Invalid username or password');
+    }
+    location.href = getSafeNext();
+  } catch (err) {
+    errBox.textContent = err.message || 'Sign-in failed';
+    errBox.style.display = 'block';
+    btn.disabled = false;
+  }
+}
+
+function submitLogin(e) {
+  e.preventDefault();
+  const u = document.getElementById('username').value.trim();
+  const p = document.getElementById('password').value;
+  doLogin(u, p);
+}
+
+function quickLogin(u, p) {
+  document.getElementById('username').value = u;
+  document.getElementById('password').value = p;
+  doLogin(u, p);
+}
+</script>
+</body>
+</html>
+"""
+
+
 EXPLORER_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -770,7 +1028,9 @@ EXPLORER_HTML = r"""<!DOCTYPE html>
     <span>AET: <strong id="aetVal">...</strong></span>
     <span>DICOM: <strong id="dicomPortVal">...</strong></span>
     <span>Compression: <strong id="compVal">...</strong></span>
-    <a href="http://localhost:3000" target="_blank">Open RIS Portal &rarr;</a>
+    <span>User: <strong id="userVal">__USER__</strong></span>
+    <a href="http://localhost:3006" target="_blank">Open RIS Portal &rarr;</a>
+    <button class="btn" style="padding:4px 10px;background:#1e293b;color:#f8fafc;border-color:#475569;" onclick="logoutPacs()">Sign Out</button>
   </div>
 </header>
 <main>
@@ -858,13 +1118,27 @@ function switchTab(tab) {
   document.getElementById('tabMwl').classList.toggle('active', tab === 'mwl');
 }
 
+async function logoutPacs() {
+  await fetch('/auth/logout', { method: 'POST' });
+  location.href = '/login';
+}
+
+async function fetchJsonAuth(url) {
+  const res = await fetch(url);
+  if (res.status === 401) {
+    location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
+    throw new Error('Authentication required');
+  }
+  return res.json();
+}
+
 async function refreshAll() {
   const [sys, stats, studies, wl, peers] = await Promise.all([
-    fetch('/system').then(r => r.json()),
-    fetch('/statistics').then(r => r.json()),
-    fetch('/studies?expand').then(r => r.json()),
-    fetch('/ris-sync/worklists').then(r => r.json()),
-    fetch('/peers').then(r => r.json()),
+    fetchJsonAuth('/system'),
+    fetchJsonAuth('/statistics'),
+    fetchJsonAuth('/studies?expand'),
+    fetchJsonAuth('/ris-sync/worklists'),
+    fetchJsonAuth('/peers'),
   ]);
   state.system = sys;
   state.stats = stats;
@@ -923,7 +1197,7 @@ function renderTables() {
         <td class="mono">${fmtBytes(s.DiskSize)} / ${fmtBytes(s.UncompressedSize)}</td>
         <td>
           <div class="actions">
-            <a class="btn btn-primary" href="/stone-webviewer/index.html?study=${encodeURIComponent(uid)}">Stone Viewer</a>
+            <a class="btn btn-primary" href="/persistent-vision/index.html?study=${encodeURIComponent(uid)}">PersistentVision</a>
             <a class="btn" href="/ohif/viewer?StudyInstanceUIDs=${encodeURIComponent(uid)}">OHIF</a>
             ${peer ? `<button class="btn btn-peer" onclick="verifiedMove('${esc(s.ID)}','${esc(acc)}','${esc(peer)}')">${esc(peerLabel)}</button>` : ''}
             <button class="btn btn-danger" onclick="deleteStudy('${esc(s.ID)}','${esc(acc)}')">Delete</button>
@@ -1097,23 +1371,32 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
+async function fetchJsonAuth(url, opts) {
+  const res = await fetch(url, opts);
+  if (res.status === 401) {
+    location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
+    throw new Error('Authentication required');
+  }
+  return res.json();
+}
+
 async function initViewer() {
   if (!viewer.studyUid) {
     document.getElementById('hudTL').textContent = 'Missing ?study= StudyInstanceUID parameter.';
     return;
   }
-  const found = await fetch('/tools/find', {
+  const found = await fetchJsonAuth('/tools/find', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ Level: 'Study', Query: { StudyInstanceUID: viewer.studyUid }, Expand: true }),
-  }).then(r => r.json());
+  });
 
   if (!found.length) {
     document.getElementById('hudTL').textContent = 'Study not found on this PACS tier: ' + viewer.studyUid;
     return;
   }
   viewer.study = found[0];
-  viewer.instances = await fetch(`/studies/${encodeURIComponent(viewer.study.ID)}/instances`).then(r => r.json());
+  viewer.instances = await fetchJsonAuth(`/studies/${encodeURIComponent(viewer.study.ID)}/instances`);
   const slider = document.getElementById('sliceSlider');
   slider.max = Math.max(0, viewer.instances.length - 1);
   if (viewer.instances.length) {
@@ -1123,7 +1406,7 @@ async function initViewer() {
 
 async function loadFrame(instId) {
   if (viewer.cache.has(instId)) return viewer.cache.get(instId);
-  const data = await fetch(`/instances/${encodeURIComponent(instId)}/frame-raw`).then(r => r.json());
+  const data = await fetchJsonAuth(`/instances/${encodeURIComponent(instId)}/frame-raw`);
   const bin = atob(data.pixelsBase64Float32);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -1352,12 +1635,15 @@ def make_handler(store: PacsStore):
         def log_message(self, format: str, *args) -> None:
             return
 
-        def _send_json(self, status: int, payload) -> None:
+        def _send_json(self, status: int, payload, extra_headers: list[tuple[str, str]] | None = None) -> None:
             body = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            if extra_headers:
+                for k, v in extra_headers:
+                    self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
 
@@ -1366,8 +1652,16 @@ def make_handler(store: PacsStore):
             self.send_response(status)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
+
+        def _send_redirect(self, location: str) -> None:
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
 
         def _send_bytes(self, status: int, content_type: str, data: bytes) -> None:
             self.send_response(status)
@@ -1376,37 +1670,92 @@ def make_handler(store: PacsStore):
             self.end_headers()
             self.wfile.write(data)
 
-        def _check_auth(self) -> bool:
+        def _authenticated_user(self) -> str | None:
             if not store.registered_users:
-                return True
+                return "anonymous"
             auth_hdr = self.headers.get("Authorization", "")
             if auth_hdr.startswith("Basic "):
                 try:
                     decoded = base64.b64decode(auth_hdr[6:].strip()).decode("utf-8")
                     user, pwd = decoded.split(":", 1)
                     if store.registered_users.get(user) == pwd:
-                        return True
+                        return user
                 except Exception:
                     pass
-            msg = b"Unauthorized"
-            self.send_response(HTTPStatus.UNAUTHORIZED)
-            self.send_header("WWW-Authenticate", f'Basic realm="{store.name}"')
-            self.send_header("Content-Type", "text/plain")
-            self.send_header("Content-Length", str(len(msg)))
-            self.end_headers()
-            self.wfile.write(msg)
-            return False
+            cookie_hdr = self.headers.get("Cookie", "")
+            if cookie_hdr:
+                jar = SimpleCookie()
+                try:
+                    jar.load(cookie_hdr)
+                    if "orthanc_session" in jar:
+                        user = store.verify_session_token(jar["orthanc_session"].value)
+                        if user:
+                            return user
+                except Exception:
+                    pass
+            return None
+
+        @staticmethod
+        def _is_browser_page_request(path: str) -> bool:
+            return (
+                path in ("/", "/ui", "/ui/", "/ui/app", "/ui/app/", "/ui/app/index.html")
+                or path.startswith("/persistent-vision")
+                or path.startswith("/stone-webviewer")
+                or path.startswith("/ohif")
+            )
+
+        def _check_auth(self, path: str) -> str | None:
+            user = self._authenticated_user()
+            if user:
+                return user
+            if self._is_browser_page_request(path):
+                next_q = urllib.parse.quote(self.path, safe="/")
+                self._send_redirect(f"/login?next={next_q}")
+                return None
+            is_browser_fetch = bool(self.headers.get("Sec-Fetch-Mode"))
+            extra = None if is_browser_fetch else [("WWW-Authenticate", f'Basic realm="{store.name}"')]
+            self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Unauthorized"}, extra_headers=extra)
+            return None
 
         def _read_body(self) -> bytes:
             length = int(self.headers.get("Content-Length", "0") or "0")
             return self.rfile.read(length) if length > 0 else b""
 
         def do_GET(self) -> None:
-            if not self._check_auth():
-                return
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             qs = urllib.parse.parse_qs(parsed.query)
+
+            if path == "/login":
+                existing_user = self._authenticated_user()
+                if existing_user:
+                    raw_next = (qs.get("next") or ["/ui/app/"])[0]
+                    safe_next = raw_next if (raw_next.startswith("/") and not raw_next.startswith("//")) else "/ui/app/"
+                    self._send_redirect(safe_next)
+                    return
+                accent = "#7c3aed" if store.tier == "ARCHIVE" else "#059669"
+                html = (
+                    LOGIN_HTML.replace("__TITLE__", store.name)
+                    .replace("__TIER__", store.tier)
+                    .replace("__ACCENT__", accent)
+                    .replace("__AET__", store.dicom_aet)
+                    .replace("__HTTP_PORT__", str(store.http_port))
+                    .replace("__DICOM_PORT__", str(store.dicom_port))
+                )
+                self._send_html(200, html)
+                return
+
+            if path == "/auth/me":
+                user = self._authenticated_user()
+                if not user:
+                    self._send_json(HTTPStatus.UNAUTHORIZED, {"authenticated": False})
+                else:
+                    self._send_json(200, {"authenticated": True, "username": user})
+                return
+
+            authed_user = self._check_auth(path)
+            if not authed_user:
+                return
 
             if path in ("/", "/ui", "/ui/", "/ui/app", "/ui/app/", "/ui/app/index.html"):
                 accent = "#7c3aed" if store.tier == "ARCHIVE" else "#059669"
@@ -1414,17 +1763,13 @@ def make_handler(store: PacsStore):
                     EXPLORER_HTML.replace("__TITLE__", store.name)
                     .replace("__TIER__", store.tier)
                     .replace("__ACCENT__", accent)
+                    .replace("__USER__", authed_user)
                 )
                 self._send_html(200, html)
                 return
 
-            if path.startswith("/stone-webviewer"):
-                html = (
-                    VIEWER_HTML.replace("__TITLE__", store.name)
-                    .replace("__TIER__", store.tier)
-                    .replace("__VIEWER_MODE__", "Stone Web Viewer (Canvas)")
-                )
-                self._send_html(200, html)
+            if path in ("/persistent-vision", "/persistent-vision/", "/persistent-vision/index.html") or path.startswith("/stone-webviewer"):
+                self._send_html(200, load_persistent_vision_html())
                 return
 
             if path.startswith("/ohif"):
@@ -1570,6 +1915,7 @@ def make_handler(store: PacsStore):
                             "studyInstanceUID": None,
                             "modality": None,
                             "instanceCount": 0,
+                            "persistentViewerUrl": None,
                             "stoneViewerUrl": None,
                             "ohifViewerUrl": None,
                             "explorerUrl": None,
@@ -1579,6 +1925,7 @@ def make_handler(store: PacsStore):
                 st = found[0]
                 uid = st["MainDicomTags"]["StudyInstanceUID"]
                 base = f"http://localhost:{store.http_port}"
+                pv_url = f"{base}/persistent-vision/index.html?study={urllib.parse.quote(uid)}"
                 self._send_json(
                     200,
                     {
@@ -1589,7 +1936,8 @@ def make_handler(store: PacsStore):
                         "studyInstanceUID": uid,
                         "modality": (st["Modalities"] or [""])[0],
                         "instanceCount": st["InstanceCount"],
-                        "stoneViewerUrl": f"{base}/stone-webviewer/index.html?study={urllib.parse.quote(uid)}",
+                        "persistentViewerUrl": pv_url,
+                        "stoneViewerUrl": pv_url,
                         "ohifViewerUrl": f"{base}/ohif/viewer?StudyInstanceUIDs={urllib.parse.quote(uid)}",
                         "explorerUrl": f"{base}/ui/app/#/studies/{urllib.parse.quote(st['ID'])}",
                     },
@@ -1603,11 +1951,49 @@ def make_handler(store: PacsStore):
             self._send_json(404, {"error": f"Unknown endpoint: {path}"})
 
         def do_POST(self) -> None:
-            if not self._check_auth():
-                return
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             raw_body = self._read_body()
+
+            if path == "/auth/login":
+                ct = self.headers.get("Content-Type", "")
+                username = ""
+                password = ""
+                if "application/x-www-form-urlencoded" in ct:
+                    form = urllib.parse.parse_qs(raw_body.decode("utf-8"))
+                    username = (form.get("username") or [""])[0].strip()
+                    password = (form.get("password") or [""])[0]
+                else:
+                    try:
+                        payload = json.loads(raw_body.decode("utf-8") or "{}")
+                        username = str(payload.get("username") or "").strip()
+                        password = str(payload.get("password") or "")
+                    except json.JSONDecodeError:
+                        self._send_json(400, {"error": "Invalid login payload"})
+                        return
+                if not username or store.registered_users.get(username) != password:
+                    self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Invalid username or password"})
+                    return
+                token = store.create_session_token(username)
+                cookie = f"orthanc_session={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=86400"
+                self._send_json(
+                    200,
+                    {"ok": True, "username": username},
+                    extra_headers=[("Set-Cookie", cookie)],
+                )
+                return
+
+            if path == "/auth/logout":
+                clear_cookie = "orthanc_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0"
+                self._send_json(
+                    200,
+                    {"ok": True},
+                    extra_headers=[("Set-Cookie", clear_cookie)],
+                )
+                return
+
+            if not self._check_auth(path):
+                return
 
             if path == "/tools/find":
                 try:
@@ -1737,9 +2123,9 @@ def make_handler(store: PacsStore):
             self._send_json(404, {"error": f"Unknown endpoint: {path}"})
 
         def do_DELETE(self) -> None:
-            if not self._check_auth():
-                return
             path = urllib.parse.urlparse(self.path).path
+            if not self._check_auth(path):
+                return
 
             m = re.match(r"^/studies/([^/]+)$", path)
             if m:

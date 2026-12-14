@@ -126,7 +126,7 @@ export interface RadiologyOrder {
 }
 
 export interface ViewerUrls {
-  stoneViewerUrl: string | null;
+  persistentViewerUrl: string | null;
   ohifViewerUrl: string | null;
   explorerUrl: string | null;
 }

@@ -1,0 +1,1869 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta name="ms-sp-authoring-source" content="agent">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PersistentVision — Web DICOM Viewer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z' fill='%232f9cf4'/%3E%3Ccircle cx='12' cy='12' r='4' fill='%23fff'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#0b0f14;--panel:#141a22;--panel2:#1b232d;--line:#283241;--txt:#d9e0e8;--mut:#8592a3;--acc:#2f9cf4;--acc2:#19c3a2;--yel:#ffd400;--danger:#e5534b}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:13px/1.4 "Segoe UI",Roboto,Arial,sans-serif;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+.hidden{display:none!important}
+header#top{height:48px;display:flex;align-items:center;gap:16px;padding:0 16px;background:linear-gradient(90deg,#0f1722,#141c27);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:8px;font-size:18px;letter-spacing:.3px;cursor:pointer;user-select:none}
+.brand b{color:var(--acc)} .brand svg{width:26px;height:26px}
+.brand small{font-size:11px;color:var(--mut);margin-left:4px}
+nav a{color:var(--mut);text-decoration:none;padding:6px 10px;border-radius:6px} nav a.on,nav a:hover{color:var(--txt);background:var(--panel2)}
+.spacer{flex:1}
+#storageInfo{color:var(--mut);font-size:12px}
+.page{position:absolute;top:48px;left:0;right:0;bottom:0;display:flex}
+/* search page (MedDream-style: top criteria bar, header filters, paging) */
+#pageSearch{flex-direction:column}
+.sbar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.sbar .grp{display:flex;align-items:center;gap:0;border:1px solid var(--line);border-radius:6px;overflow:visible;background:var(--panel2);position:relative}
+.sbar .grp>button,.sbar .grp>span{padding:5px 9px;border:none;border-right:1px solid var(--line);background:none;cursor:pointer;font-size:12px;color:var(--txt);white-space:nowrap}
+.sbar .grp>button:last-child,.sbar .grp>span:last-child{border-right:none}
+.sbar .grp>button.on{background:var(--acc);color:#fff}
+.sbar .grp>button:hover:not(.on){background:#223042}
+.sbar input[type=date]{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 6px;height:28px;color-scheme:dark;outline:none}
+.sbar input[type=date]:focus{border-color:var(--acc)}
+.sbar .to{color:var(--mut);font-size:12px}
+.sbar select{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:4px 6px;height:28px}
+.ibtn{display:inline-flex;align-items:center;justify-content:center;width:30px;height:28px;border-radius:6px;border:1px solid var(--line);background:var(--panel2);cursor:pointer;color:#c3ccd7;position:relative}
+.ibtn:hover{border-color:var(--acc);color:#fff}.ibtn.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.ibtn svg,.hbtn svg,.rico svg,.eye svg,.lp svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sbar .sep2{width:1px;height:22px;background:var(--line);margin:0 2px}
+.modmore{position:absolute;top:32px;right:0;z-index:30;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px;display:grid;grid-template-columns:repeat(3,58px);gap:5px;box-shadow:0 10px 30px #000a}
+.modmore button{padding:5px 0;border-radius:4px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-size:11px}
+.modmore button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.modmore .mh{grid-column:1/-1;color:var(--mut);font-size:11px;padding:0 2px 3px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:5px 11px;height:28px;border-radius:6px;background:var(--panel2);border:1px solid var(--line);cursor:pointer;white-space:nowrap;font-size:12px}
+.btn:hover{border-color:var(--acc)} .btn:disabled{opacity:.45;cursor:default;border-color:var(--line)}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:#fff} .btn.danger:not(:disabled):hover{border-color:var(--danger);color:#ff8a84}
+.results{flex:1;display:flex;flex-direction:column;min-height:0}
+.tablewrap{flex:1;overflow:auto;position:relative}
+table{width:100%;border-collapse:collapse}
+#tbl thead th{position:sticky;top:0;background:var(--panel2);text-align:left;font-weight:600;padding:5px 6px;border-bottom:1px solid var(--line);white-space:nowrap;color:#b8c3d1;z-index:2;vertical-align:middle}
+#tbl th.ic,#tbl td.ic{width:30px;text-align:center;padding-left:2px;padding-right:2px}
+.hcell{display:flex;align-items:center;gap:4px;min-width:90px}
+.hcell .ht{flex:1;white-space:nowrap}
+.hf{flex:1;display:flex;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:5px;min-width:70px}
+.hf input{flex:1;min-width:0;width:60px;background:none;border:none;outline:none;padding:4px 6px;font-weight:400;font-size:12px}
+.hf.focus{border-color:var(--acc)}
+.hf .lp{display:inline-flex;padding:0 5px;color:var(--mut);cursor:pointer}.hf.focus .lp,.hf.applied .lp{color:var(--acc)}
+.hf .clr{display:none;cursor:pointer;color:#ff8a84;padding:0 5px 0 0;font-size:14px;line-height:1}.hf.applied .clr{display:inline}
+.srt{display:inline-flex;flex-direction:column;justify-content:center;width:16px;height:22px;border-radius:4px;cursor:pointer;color:#5f6d7f;font-size:9px;line-height:9px;text-align:center;user-select:none}
+.srt:hover{background:#2a3646}.srt b{display:block}.srt.asc b:first-child,.srt.desc b:last-child{color:var(--acc)}
+#tbl td{padding:7px 8px;border-bottom:1px solid #1c2530;white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
+#tbl tbody tr{cursor:pointer} #tbl tbody tr:hover{background:#17283a;box-shadow:inset 3px 0 0 var(--acc)} #tbl tbody tr.sel{background:#173452}
+.eye,.rico{display:inline-flex;color:#8fa3ba;cursor:pointer;padding:2px;border-radius:4px}.eye:hover,.rico:hover{color:#fff;background:#2a3646}.rico.has{color:var(--acc2)}
+td .mod{display:inline-block;padding:1px 6px;border-radius:4px;background:#22364d;color:#9fd0ff;font-size:11px;margin-right:3px}
+.rptdd{position:relative;display:inline-flex}
+.menu{position:absolute;top:30px;left:0;z-index:40;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:4px;min-width:170px;box-shadow:0 10px 30px #000a}
+.menu.right{left:auto;right:0}
+.menu button,.menu a{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:7px 10px;border:none;background:none;border-radius:5px;cursor:pointer;font-size:12px;color:var(--txt);text-decoration:none}
+.menu button:hover,.menu a:hover{background:#223042}.menu button.on{color:var(--acc)}
+.menu button:disabled{opacity:.45;cursor:default;background:none}
+.menu .mi{padding:7px 10px;color:var(--mut);font-size:12px;line-height:1.6}
+.pager{display:flex;align-items:center;gap:8px;padding:7px 12px;border-top:1px solid var(--line);background:var(--panel);font-size:12px}
+.pager .info{color:var(--mut)}
+.pager .pg{display:flex;gap:3px}
+.pager .pg button{min-width:30px;height:26px;padding:0 8px;border-radius:5px;border:1px solid var(--line);background:var(--panel2);cursor:pointer;font-size:12px}
+.pager .pg button.on{background:var(--acc);border-color:var(--acc);color:#fff}.pager .pg button:disabled{opacity:.4;cursor:default}
+.pager select{background:var(--panel2);border:1px solid var(--line);border-radius:5px;height:26px}
+.empty{position:absolute;inset:80px 30px auto 30px;border:2px dashed var(--line);border-radius:12px;padding:50px 20px;text-align:center;color:var(--mut)}
+.empty h2{color:var(--txt);font-weight:500;margin:0 0 8px}
+/* header system tools */
+.htools{display:flex;align-items:center;gap:4px}
+.hbtn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:32px;min-width:34px;padding:0 7px;border-radius:6px;border:1px solid transparent;background:none;cursor:pointer;color:#c3ccd7;position:relative;font-size:12px}
+.hbtn:hover{background:var(--panel2)} .hbtn .badge{position:absolute;top:2px;right:2px;background:var(--danger);color:#fff;border-radius:8px;font-size:9px;line-height:13px;min-width:13px;padding:0 3px;text-align:center}
+.hbtn.aibtn{border:1px solid #6b4bd8;background:linear-gradient(135deg,#2a1f5c,#123a5c);color:#fff;font-weight:600}
+.hbtn.aibtn:hover{filter:brightness(1.25)}
+.hdd{position:relative}
+/* viewer */
+#pageViewer{flex-direction:column}
+.vtoolbar{display:flex;align-items:center;gap:4px;padding:5px 8px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tb{width:36px;height:34px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;border:1px solid transparent;background:none;cursor:pointer;color:#c3ccd7}
+.tb:hover{background:var(--panel2)} .tb.on{background:#173452;border-color:var(--acc);color:#fff}
+.tb svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.sep{width:1px;height:24px;background:var(--line);margin:0 5px}
+.vtoolbar select{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:5px 6px;height:32px}
+#studyTitle{color:var(--mut);font-size:12px;margin-left:8px;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#studyTitle b{color:var(--txt)}
+.vbody{flex:1;display:flex;min-height:0;position:relative;overflow:hidden}
+#seriesPanel{width:150px;flex:none;background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:8px}
+.thumb{border:2px solid transparent;border-radius:8px;padding:5px;margin-bottom:8px;background:var(--panel2);cursor:pointer;user-select:none}
+.thumb:hover{border-color:#36506e} .thumb.on{border-color:var(--acc)}
+.thumb canvas{width:100%;aspect-ratio:1;background:#000;display:block;border-radius:4px}
+.thumb .t1{font-size:11px;margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.thumb .t2{font-size:11px;color:var(--mut)}
+#grid{flex:1;display:grid;gap:2px;background:#222b36;min-width:0;padding:2px}
+.vp{position:relative;background:#000;overflow:hidden;border:1px solid transparent;min-width:0;min-height:0}
+.vp.active{border-color:var(--acc)} .vp.dragover{border-color:var(--acc2)}
+.vp canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+.ov{position:absolute;font-size:12px;line-height:1.35;color:#e9eef3;text-shadow:0 0 3px #000,0 0 2px #000;pointer-events:none;white-space:pre}
+.ov.tl{top:6px;left:8px}.ov.tr{top:6px;right:8px;text-align:right}.ov.bl{bottom:6px;left:8px}.ov.br{bottom:6px;right:8px;text-align:right}
+.ov .o{color:#ffcf57}
+.vmsg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mut);text-align:center;padding:20px;pointer-events:none}
+#grid.max .vp{display:none} #grid.max .vp.active{display:block;grid-area:1/1/-1/-1}
+/* Study-specific AI insights live inside the diagnostic viewer and overlay the viewport so image space is not permanently reduced. */
+#viewerAiPanel{position:absolute;z-index:24;top:0;right:0;bottom:0;width:min(390px,calc(100% - 88px));display:flex;flex-direction:column;background:rgba(15,21,29,.985);border-left:1px solid #3b4b61;box-shadow:-14px 0 34px #000b;backdrop-filter:blur(10px)}
+.vaih{display:flex;align-items:center;gap:10px;min-height:54px;padding:10px 12px;background:linear-gradient(90deg,#161c2b,#1c1740);border-bottom:1px solid var(--line)}
+.vaih .vaititle{min-width:0;flex:1}.vaih .vaititle b{display:block;font-size:15px;letter-spacing:.2px}.vaih .vaititle span{display:block;color:#a9b4c3;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vaih .x{flex:none;width:30px;height:30px;border:1px solid transparent;border-radius:6px;background:none;color:#aab5c3;font-size:21px;line-height:1;cursor:pointer}.vaih .x:hover{border-color:var(--line);background:var(--panel2);color:#fff}
+.vaibody{flex:1;min-height:0;overflow:auto;padding:12px;scrollbar-color:#46566b #111821}
+.vaicard{padding:12px;margin-bottom:10px;background:#171f29;border:1px solid #2a3646;border-radius:9px;box-shadow:0 4px 14px #0003}
+.vaicard h4{margin:0 0 7px;color:#9cabc0;font-size:11px;font-weight:700;letter-spacing:.8px;text-transform:uppercase}.vaicard p{margin:0;color:#e1e7ee;font-size:13px;line-height:1.55}
+.vaicard.recommendation{border-left:3px solid #7b5cff}.vailabel{display:block;margin-bottom:7px;color:#c9b8ff;font-size:10px;font-weight:700;letter-spacing:.45px;text-transform:uppercase}
+.vaicard.reason{border-left:3px solid var(--acc)}
+.vaisev{display:inline-flex;align-items:center;gap:7px;min-width:112px;justify-content:center;padding:6px 11px;border-radius:16px;font-size:12px;font-weight:800;letter-spacing:.3px;border:1px solid currentColor}.vaisev:before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+.vaisev.Critical{background:#4f1518;color:#ff9d9d}.vaisev.High{background:#4a2b0e;color:#ffb45e}.vaisev.Moderate,.vaisev.Medium{background:#4a3d08;color:#ffe273}.vaisev.Low{background:#113b2a;color:#75dfa9}
+.vaistatus{height:100%;min-height:220px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#a9b4c3;padding:24px}.vaistatus .ailogo{margin-bottom:14px}.vaistatus.processing .ailogo{animation:vaiPulse 1.4s ease-in-out infinite}
+@keyframes vaiPulse{50%{filter:brightness(1.45);box-shadow:0 0 22px #7b5cffaa}}
+.vaifoot{flex:none;padding:9px 12px;border-top:1px solid var(--line);background:#10161e;color:#8794a5;font-size:10px;line-height:1.4}
+.tb.ai.on{background:linear-gradient(135deg,#49369a,#164f79);border-color:#9d8aff;box-shadow:0 0 0 1px #7b5cff44 inset}.tb.ai:after{content:'AI';font-size:11px;font-weight:800;margin-left:2px}
+/* overlays */
+#dropOverlay{position:fixed;inset:0;background:rgba(15,40,70,.85);display:flex;align-items:center;justify-content:center;font-size:22px;border:3px dashed var(--acc);z-index:50;pointer-events:none}
+#progress{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 14px;width:380px;z-index:40;box-shadow:0 8px 30px #0008}
+#progress .bar{height:6px;background:var(--bg);border-radius:3px;overflow:hidden;margin-bottom:6px}#progress i{display:block;height:100%;width:0;background:var(--acc);transition:width .1s}
+#progress span{font-size:12px;color:var(--mut)}
+#modal{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:70}
+#modal .box{width:min(980px,94vw);height:min(720px,88vh);background:var(--panel);border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column}
+.mhead{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.mhead input{flex:1;max-width:300px;padding:6px 9px;background:var(--bg);border:1px solid var(--line);border-radius:6px;outline:none;margin-left:auto}
+.mhead button{background:none;border:none;font-size:22px;cursor:pointer;color:var(--mut)}
+.mbody{flex:1;overflow:auto;font-family:Consolas,Menlo,monospace;font-size:12px}
+.mbody table td{padding:4px 10px;max-width:520px;white-space:pre-wrap;word-break:break-all}
+.mbody table td:first-child{color:#9fd0ff}.mbody table td:nth-child(2){color:var(--acc2)}
+.kbd{display:inline-block;border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:11px;color:var(--mut)}
+/* notifications (severity, max 4 visible, summary, list window) */
+#notifStack{position:fixed;top:56px;right:14px;z-index:90;display:flex;flex-direction:column;gap:8px;width:360px;pointer-events:none}
+.nt{pointer-events:auto;display:flex;gap:10px;align-items:flex-start;background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:8px;padding:9px 10px;box-shadow:0 8px 24px #0009;animation:ntIn .2s ease}
+@keyframes ntIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.nt .sv{flex:none;width:18px;height:18px;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff}
+.nt .tx{flex:1;font-size:12px;line-height:1.45}.nt .tm{color:var(--mut);font-size:10px}
+.nt .x{cursor:pointer;color:var(--mut);font-size:16px;line-height:1;padding:0 2px}.nt .x:hover{color:#fff}
+.nt.success{border-left-color:#2fbf71}.nt.success .sv{background:#2fbf71}
+.nt.info{border-left-color:var(--acc)}.nt.info .sv{background:var(--acc)}
+.nt.warning{border-left-color:#e6b800}.nt.warning .sv{background:#e6b800;color:#000}
+.nt.error{border-left-color:var(--danger)}.nt.error .sv{background:var(--danger)}
+.nt a{color:var(--acc);cursor:pointer}
+/* generic dialog */
+#dlg{position:fixed;inset:0;background:#000a;display:flex;align-items:flex-start;justify-content:center;z-index:80;padding-top:7vh}
+#dlg .dbox{width:min(640px,94vw);max-height:84vh;background:var(--panel);border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;box-shadow:0 20px 60px #000c}
+#dlg .dbox.wide{width:min(980px,96vw)}
+#dlg .dh{display:flex;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);font-weight:600;letter-spacing:.3px}
+#dlg .dh .x{margin-left:auto;background:none;border:none;font-size:22px;cursor:pointer;color:var(--mut)}
+#dlg .db{padding:14px;overflow:auto;flex:1}
+#dlg .df{display:flex;gap:8px;justify-content:flex-end;padding:10px 14px;border-top:1px solid var(--line)}
+.ftable{width:100%;border-collapse:collapse;font-size:12px}.ftable th{background:var(--panel2);text-align:left;padding:6px 8px;color:#b8c3d1;font-weight:600}.ftable td{padding:6px 8px;border-bottom:1px solid #1c2530}
+.frm{display:grid;grid-template-columns:170px 1fr;gap:10px 12px;align-items:center}
+.frm label{color:var(--mut);font-size:12px}
+.frm select,.frm input[type=text],.frm input[type=number],textarea.ta{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;outline:none;width:100%}
+textarea.ta{min-height:220px;resize:vertical;font:13px/1.5 "Segoe UI",Roboto,Arial,sans-serif;color:var(--txt)}
+.note{color:var(--mut);font-size:11px;margin-top:10px}
+.kv{display:grid;grid-template-columns:150px 1fr;gap:5px 12px;font-size:12px}.kv b{color:var(--mut);font-weight:500}
+#loggedOff{position:fixed;inset:0;background:var(--bg);z-index:100;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px}
+/* ======================= AI CASE PANEL ======================= */
+#aiPanel{position:fixed;inset:48px 0 0 0;z-index:70;background:#0c1118;display:flex;flex-direction:column}
+.aih{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:linear-gradient(90deg,#16123a,#0f1f33)}
+.aih .ttl{display:flex;align-items:center;gap:10px;font-size:16px;font-weight:600}
+.ailogo{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#7b5cff,#2f9cf4);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:12px;letter-spacing:.5px;box-shadow:0 0 12px #7b5cff66}
+.steps{display:flex;align-items:center;gap:6px;margin-left:18px}
+.steps .st{display:flex;align-items:center;gap:6px;color:var(--mut);font-size:12px}
+.steps .st i{font-style:normal;width:20px;height:20px;border-radius:50%;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:11px}
+.steps .st.on{color:#fff}.steps .st.on i{background:#7b5cff;border-color:#7b5cff}
+.steps .st.done i{background:#2fbf71;border-color:#2fbf71;color:#fff}
+.steps .ln{width:26px;height:1px;background:var(--line)}
+.aih .x{margin-left:auto;background:none;border:none;font-size:24px;color:var(--mut);cursor:pointer}
+.aidemo{padding:5px 16px;background:#2a2410;color:#e9cf7a;font-size:11px;border-bottom:1px solid #3d3519}
+.aibody{flex:1;min-height:0;display:flex;flex-direction:column}
+.aitb{display:flex;align-items:center;gap:8px;padding:10px 16px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.aitb input,.aitb select{background:var(--bg);border:1px solid var(--line);border-radius:6px;height:28px;padding:0 8px;outline:none}
+.kpis{display:flex;gap:8px;margin-left:auto}
+.kpi{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:4px 10px;font-size:11px;color:var(--mut)}.kpi b{display:block;color:#fff;font-size:15px}
+#aiTbl th{position:sticky;top:0;background:var(--panel2);text-align:left;padding:8px;font-weight:600;color:#b8c3d1;white-space:nowrap;cursor:pointer;z-index:1}
+#aiTbl td{padding:8px;border-bottom:1px solid #1c2530;white-space:nowrap;max-width:190px;overflow:hidden;text-overflow:ellipsis}
+#aiTbl td:last-child,#aiTbl th:last-child{position:sticky;right:0;background:#0f151d;box-shadow:-6px 0 8px #0006}
+#aiTbl tbody tr{cursor:pointer}#aiTbl tbody tr:hover{background:#17212c}#aiTbl tbody tr.sel{background:#22204a;box-shadow:inset 3px 0 0 #7b5cff}
+.cid{font-family:Consolas,Menlo,monospace;color:#c9b8ff;font-weight:600}
+.pri{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600}
+.pri.STAT{background:#4a1515;color:#ff8a84}.pri.Urgent{background:#4a3410;color:#ffc35a}.pri.Routine{background:#123a2a;color:#6fe0a8}
+.sts{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;background:#22364d;color:#9fd0ff}.sts.Scheduled{background:#123a2a;color:#6fe0a8}
+.cbar{display:inline-block;width:46px;height:5px;border-radius:3px;background:#2a3646;vertical-align:middle;margin-right:5px;overflow:hidden}.cbar i{display:block;height:100%;background:linear-gradient(90deg,#7b5cff,#2f9cf4)}
+.sch{display:grid;grid-template-columns:300px 1fr 300px;gap:14px;padding:14px 16px;flex:1;min-height:0;overflow:auto}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.card h4{margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--mut);font-weight:600}
+.card .big{font-size:20px;font-family:Consolas,Menlo,monospace;color:#c9b8ff;font-weight:700;margin-bottom:8px}
+.cal .cbh{display:flex;align-items:center;gap:8px;margin-bottom:10px}.cal .cbh b{flex:1;text-align:center;font-size:15px}
+.cal .grid{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}
+.cal .dow{text-align:center;color:var(--mut);font-size:11px;padding:3px 0}
+.cal .d{position:relative;aspect-ratio:1.7;border:1px solid var(--line);border-radius:7px;background:var(--panel2);cursor:pointer;display:flex;align-items:flex-start;justify-content:flex-end;padding:5px 7px;font-size:13px}
+.cal .d:hover:not(.dis){border-color:#7b5cff}
+.cal .d.out{visibility:hidden}.cal .d.dis{opacity:.35;cursor:default}.cal .d.today{border-color:var(--acc2)}
+.cal .d.on{background:#7b5cff;border-color:#7b5cff;color:#fff}
+.cal .d .dot{position:absolute;left:6px;bottom:5px;font-size:10px;color:#ffc35a}
+.cal .d.on .dot{color:#fff}
+.slots{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.slots button{padding:7px 0;border-radius:6px;border:1px solid var(--line);background:var(--panel2);cursor:pointer;font-size:12px}
+.slots button:hover:not(:disabled){border-color:#7b5cff}.slots button.on{background:#7b5cff;border-color:#7b5cff;color:#fff}
+.slots button:disabled{opacity:.35;cursor:not-allowed;text-decoration:line-through}
+.card .frm{grid-template-columns:90px 1fr;margin-top:12px}
+.card .kv{grid-template-columns:92px 1fr}
+.okbox{max-width:560px;margin:40px auto;text-align:center}
+.okbox .tick{width:64px;height:64px;border-radius:50%;background:#2fbf71;color:#fff;font-size:34px;display:flex;align-items:center;justify-content:center;margin:0 auto 14px}
+.okbox .kv{text-align:left;margin:16px 0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.tb.ai{border:1px solid #6b4bd8;background:linear-gradient(135deg,#2a1f5c,#123a5c);color:#fff;width:auto;padding:0 8px;gap:4px;font-weight:700;font-size:12px}
+.tb.ai:hover{filter:brightness(1.25)}
+/* Peeyush assignment workflow and AI severity output */
+.sev{display:inline-block;padding:2px 9px;border-radius:11px;font-size:11px;font-weight:700;letter-spacing:.2px}
+.sev.Critical{background:#5c1515;color:#ffaaa4;border:1px solid #8b2a24}.sev.High{background:#52330d;color:#ffd07a;border:1px solid #7d5316}
+.sev.Medium,.sev.Moderate{background:#4a3d08;color:#ffe273;border:1px solid #806b13}.sev.Low{background:#123a2a;color:#79e0ad;border:1px solid #246348}
+.wfintro{padding:14px;border:1px solid #4b3b82;border-radius:10px;background:linear-gradient(135deg,#201a46,#11253a);margin-bottom:14px}
+.wfintro h3{margin:0 0 5px;color:#fff}.wfintro p{margin:0;color:#c7cfdb}
+.wfgrid{display:grid;grid-template-columns:minmax(260px,.9fr) minmax(360px,1.4fr);gap:16px}
+.wfcard{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:14px}.wfcard h4{margin:0 0 12px;color:#c9b8ff;text-transform:uppercase;letter-spacing:.8px;font-size:12px}
+.wfstep{display:grid;grid-template-columns:28px 1fr;gap:9px;align-items:center;position:relative;padding:5px 0}.wfstep .wn{width:25px;height:25px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#2d245f;color:#fff;font-weight:700;border:1px solid #7058d8}
+.wfstep:not(:last-child):after{content:'';position:absolute;left:12px;top:31px;height:9px;width:1px;background:#5949a3}.wfstep b{display:block}.wfstep small{display:block;color:var(--mut);margin-top:1px}
+.deliver{border-left:3px solid var(--acc);padding:8px 10px;margin:0 0 8px;background:#101720;border-radius:0 7px 7px 0}.deliver b{display:block;color:#fff}.deliver span{color:#aeb9c7;font-size:12px}
+.contract{margin-top:12px;padding:10px;border:1px solid var(--line);background:var(--bg);border-radius:8px;font-family:Consolas,Menlo,monospace;font-size:11px;white-space:pre-wrap;color:#a9d8ff}
+@media (max-width:1100px){.sch{grid-template-columns:1fr}.wfgrid{grid-template-columns:1fr}}
+@media (max-width:800px){#seriesPanel{width:96px}.kpis{display:none}#viewerAiPanel{width:calc(100% - 12px)}}
+
+</style>
+</head>
+<body>
+<header id="top">
+  <div class="brand" onclick="location.hash='#/search'">
+    <svg viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" fill="#2f9cf4"/><circle cx="12" cy="12" r="4.2" fill="#0b0f14"/><circle cx="12" cy="12" r="2" fill="#19c3a2"/></svg>
+    <span>Persistent<b>Vision</b></span><small>Web DICOM Viewer</small>
+  </div>
+  <nav><a href="#/search" id="navSearch">Studies</a><a id="navViewer" class="hidden">Viewer</a></nav>
+  <div class="spacer"></div>
+  <div id="storageInfo"></div>
+  <div class="htools">
+    <button class="hbtn aibtn" id="hAI" title="PersistentVision AI – severity classification, reporting and case workflow"><span class="ailogo" style="width:20px;height:20px;font-size:9px;border-radius:5px">AI</span>AI Cases</button>
+    <button class="hbtn" id="hWorkflow" title="Peeyush's assignment workflow"><b style="color:#c9b8ff">P</b>&nbsp;Workflow</button>
+    <button class="hbtn" id="hExport" title="Export marked studies" data-hicon="export"></button>
+    <button class="hbtn" id="hForward" title="Forward marked studies" data-hicon="forward"></button>
+    <div class="hdd"><button class="hbtn" id="hLang" title="Language"><b id="langCode">EN</b> ▾</button></div>
+    <button class="hbtn" id="hNotif" title="Notifications" data-hicon="bell"></button>
+    <div class="hdd"><button class="hbtn" id="hUser" title="User details" data-hicon="user"></button></div>
+    <div class="hdd"><button class="hbtn" id="hSys" title="System menu" data-hicon="sys"></button></div>
+  </div>
+</header>
+
+<!-- ============ SEARCH PAGE (MedDream-style Search of studies) ============ -->
+<section id="pageSearch" class="page">
+  <div class="sbar" id="sbar">
+    <input type="date" id="fFrom" title="Study date from"><span class="to">To</span><input type="date" id="fTo" title="Study date to">
+    <button class="ibtn" id="btnDateGo" title="Search by entered date interval" data-hicon="search"></button>
+    <div class="grp" id="dateChips">
+      <button data-d="1d">1d</button><button data-d="3d">3d</button><button data-d="1w">1w</button><button data-d="1m">1m</button><button data-d="1y">1y</button><button data-d="any">Any</button>
+    </div>
+    <span class="sep2"></span>
+    <div class="grp" id="modChips"></div>
+    <span class="sep2"></span>
+    <select id="selStorage" title="Storage"></select>
+    <button class="ibtn" id="btnSearch" title="Search (Enter)" data-hicon="search"></button>
+    <button class="ibtn" id="btnClear" title="Clear all search criteria" data-hicon="clear"></button>
+    <div class="spacer" style="flex:1"></div>
+    <button class="btn danger" id="btnDelete" disabled title="Delete marked studies from local storage">Delete</button>
+    <label class="btn">Import files<input type="file" id="inFiles" multiple hidden></label>
+    <label class="btn">Import folder<input type="file" id="inFolder" webkitdirectory multiple hidden></label>
+    <button class="btn" id="btnDemo">Load demo studies</button>
+  </div>
+  <main class="results">
+    <div class="tablewrap">
+      <table id="tbl"><thead><tr id="thRow"></tr></thead><tbody></tbody></table>
+      <div id="empty" class="empty hidden">
+        <h2>No studies found</h2>
+        Adjust the search criteria, drag &amp; drop DICOM files or folders anywhere on this page, use <b>Import files / Import folder</b>,<br>or click <b>Load demo studies</b> to try PersistentVision with sample CT and MR data.
+      </div>
+    </div>
+    <div class="pager">
+      <span class="info" id="resCount"></span>
+      <span class="info" id="selCount"></span>
+      <div class="spacer" style="flex:1"></div>
+      <span class="info">Studies per page</span><select id="selPageSize"><option>10</option><option>20</option><option>30</option><option>40</option><option>50</option><option>100</option></select>
+      <div class="pg" id="pager"></div>
+    </div>
+  </main>
+</section>
+
+<!-- ============ VIEWER PAGE ============ -->
+<section id="pageViewer" class="page hidden">
+  <div class="vtoolbar" id="vtoolbar">
+    <button class="tb" data-act="back" title="Back to study list" data-icon="back"></button>
+    <span class="sep"></span>
+    <button class="tb on" data-tool="wl" title="Window / Level (W)" data-icon="wl"></button>
+    <button class="tb" data-tool="pan" title="Pan (P)" data-icon="pan"></button>
+    <button class="tb" data-tool="zoom" title="Zoom (Z)" data-icon="zoom"></button>
+    <button class="tb" data-tool="scroll" title="Stack scroll (S)" data-icon="scroll"></button>
+    <span class="sep"></span>
+    <button class="tb" data-tool="length" title="Length (L)" data-icon="length"></button>
+    <button class="tb" data-tool="angle" title="Angle (A)" data-icon="angle"></button>
+    <button class="tb" data-tool="rect" title="Rectangle ROI (R)" data-icon="rect"></button>
+    <button class="tb" data-act="clearAnn" title="Clear measurements" data-icon="trash"></button>
+    <span class="sep"></span>
+    <select id="selPreset" title="Window presets">
+      <option value="">W/L preset…</option><option value="default">Default (header)</option><option value="auto">Auto (min/max)</option>
+      <option value="40,400">CT Soft tissue 40/400</option><option value="60,400">CT Abdomen 60/400</option><option value="-600,1500">CT Lung -600/1500</option>
+      <option value="300,1500">CT Bone 300/1500</option><option value="40,80">CT Brain 40/80</option><option value="60,160">CT Liver 60/160</option><option value="50,350">CT Mediastinum 50/350</option>
+    </select>
+    <button class="tb" data-act="invert" title="Invert (I)" data-icon="invert"></button>
+    <button class="tb" data-act="rotate" title="Rotate 90° (.)" data-icon="rotate"></button>
+    <button class="tb" data-act="flipH" title="Flip horizontal" data-icon="flipH"></button>
+    <button class="tb" data-act="flipV" title="Flip vertical" data-icon="flipV"></button>
+    <button class="tb" data-act="reset" title="Reset (Esc)" data-icon="reset"></button>
+    <span class="sep"></span>
+    <select id="selLayout" title="Layout"><option value="1x1">1×1</option><option value="1x2">1×2</option><option value="2x1">2×1</option><option value="2x2">2×2</option><option value="1x3">1×3</option><option value="2x3">2×3</option></select>
+    <button class="tb" data-act="cine" title="Cine play / pause (Space)" data-icon="play" id="btnCine"></button>
+    <select id="selFps" title="Cine speed"><option>5</option><option selected>10</option><option>15</option><option>25</option><option>40</option></select>
+    <span class="sep"></span>
+    <button class="tb" data-act="tags" title="DICOM tags (T)" data-icon="tags"></button>
+    <button class="tb" data-act="snap" title="Save snapshot (PNG)" data-icon="camera"></button>
+    <button class="tb" data-act="full" title="Full screen (F)" data-icon="full"></button>
+    <button class="tb" data-act="help" title="Keyboard & mouse help" data-icon="help"></button>
+    <span class="sep"></span>
+    <button class="tb ai" data-act="ai" title="Open or collapse AI Insights (C)" data-icon="ai" aria-controls="viewerAiPanel" aria-expanded="false"></button>
+    <span id="studyTitle"></span>
+  </div>
+  <div class="vbody">
+    <aside id="seriesPanel"></aside>
+    <div id="grid"></div>
+    <aside id="viewerAiPanel" class="hidden" aria-label="AI Insights" aria-hidden="true">
+      <div class="vaih"><span class="ailogo">AI</span><div class="vaititle"><b>AI Insights</b><span id="viewerAiStudy">Current study</span></div><button class="x" id="viewerAiClose" title="Collapse AI Insights" aria-label="Collapse AI Insights">×</button></div>
+      <div class="vaibody" id="viewerAiContent" aria-live="polite"></div>
+      <div class="vaifoot">AI-generated insights are intended to support clinical review and should not replace professional medical judgment.</div>
+    </aside>
+  </div>
+</section>
+
+<div id="dropOverlay" class="hidden">Drop DICOM files or folders to import into PersistentVision</div>
+<div id="progress" class="hidden"><div class="bar"><i></i></div><span></span></div>
+<div id="notifStack"></div>
+<div id="dlg" class="hidden"><div class="dbox" id="dlgBox"><div class="dh"><span id="dlgTitle"></span><button class="x" id="dlgX" title="Close">×</button></div><div class="db" id="dlgBody"></div><div class="df" id="dlgFoot"></div></div></div>
+<div id="aiPanel" class="hidden">
+  <div class="aih"><div class="ttl"><span class="ailogo">AI</span>PersistentVision AI <span style="color:var(--mut);font-weight:400;font-size:13px">· Severity classification, DICOM output &amp; scheduling</span></div><div class="steps" id="aiSteps"></div><button class="btn" id="aiWorkflow" style="height:28px">Assignment workflow</button><button class="x" id="aiClose" title="Close (Esc)">×</button></div>
+  <div class="aidemo">Demo workflow — AI summary, recommendation, severity, reason and confidence are simulated for demonstration only and are not for diagnostic use. Generated reports, outputs and bookings stay in this browser unless downloaded.</div>
+  <div class="aibody" id="aiBody"></div>
+</div>
+<div id="modal" class="hidden"><div class="box"><div class="mhead"><b id="mTitle"></b><input id="mFilter" placeholder="Filter by tag, name or value…"><button id="mClose" title="Close">×</button></div><div class="mbody" id="mBody"></div></div></div>
+
+<script>
+'use strict';
+// ==CORE START==
+/* ======================= DICOM CORE (parser, decoders, writer) ======================= */
+const TS = { IMPLICIT:'1.2.840.10008.1.2', EXPLICIT_LE:'1.2.840.10008.1.2.1', EXPLICIT_BE:'1.2.840.10008.1.2.2', DEFLATE:'1.2.840.10008.1.2.1.99', RLE:'1.2.840.10008.1.2.5' };
+const TS_NAMES = {
+  '1.2.840.10008.1.2':'Implicit VR Little Endian','1.2.840.10008.1.2.1':'Explicit VR Little Endian','1.2.840.10008.1.2.2':'Explicit VR Big Endian',
+  '1.2.840.10008.1.2.1.99':'Deflated Explicit VR LE','1.2.840.10008.1.2.5':'RLE Lossless','1.2.840.10008.1.2.4.50':'JPEG Baseline',
+  '1.2.840.10008.1.2.4.51':'JPEG Extended (12-bit)','1.2.840.10008.1.2.4.57':'JPEG Lossless','1.2.840.10008.1.2.4.70':'JPEG Lossless SV1',
+  '1.2.840.10008.1.2.4.80':'JPEG-LS Lossless','1.2.840.10008.1.2.4.81':'JPEG-LS Near-lossless','1.2.840.10008.1.2.4.90':'JPEG 2000 Lossless',
+  '1.2.840.10008.1.2.4.91':'JPEG 2000','1.2.840.10008.1.2.4.201':'HTJ2K Lossless','1.2.840.10008.1.2.4.203':'HTJ2K'
+};
+const JPEG_BROWSER = new Set(['1.2.840.10008.1.2.4.50']);
+const J2K = new Set(['1.2.840.10008.1.2.4.90','1.2.840.10008.1.2.4.91']);
+const EXPL_LONG = new Set(['OB','OW','OF','SQ','UT','UN','UC','UR','OD','OL','OV','SV','UV']);
+const DICT = {};
+`00020000 UL FileMetaInformationGroupLength|00020001 OB FileMetaInformationVersion|00020002 UI MediaStorageSOPClassUID|00020003 UI MediaStorageSOPInstanceUID
+|00020010 UI TransferSyntaxUID|00020012 UI ImplementationClassUID|00020013 SH ImplementationVersionName|00020016 AE SourceApplicationEntityTitle
+|00080005 CS SpecificCharacterSet|00080008 CS ImageType|00080012 DA InstanceCreationDate|00080013 TM InstanceCreationTime|00080016 UI SOPClassUID
+|00080018 UI SOPInstanceUID|00080020 DA StudyDate|00080021 DA SeriesDate|00080022 DA AcquisitionDate|00080023 DA ContentDate|00080030 TM StudyTime
+|00080031 TM SeriesTime|00080032 TM AcquisitionTime|00080033 TM ContentTime|00080050 SH AccessionNumber|00080060 CS Modality|00080064 CS ConversionType
+|00080070 LO Manufacturer|00080080 LO InstitutionName|00080090 PN ReferringPhysicianName|00080100 SH CodeValue|00080102 SH CodingSchemeDesignator
+|00080104 LO CodeMeaning|00081010 SH StationName|00081030 LO StudyDescription|00081032 SQ ProcedureCodeSequence|0008103E LO SeriesDescription
+|00081050 PN PerformingPhysicianName|00081060 PN NameOfPhysiciansReadingStudy|00081090 LO ManufacturerModelName|00081111 SQ ReferencedPerformedProcedureStepSequence
+|00081120 SQ ReferencedPatientSequence|00081140 SQ ReferencedImageSequence|00081150 UI ReferencedSOPClassUID|00081155 UI ReferencedSOPInstanceUID
+|00082112 SQ SourceImageSequence|00082218 SQ AnatomicRegionSequence|00100010 PN PatientName|00100020 LO PatientID|00100030 DA PatientBirthDate
+|00100040 CS PatientSex|00101010 AS PatientAge|00101020 DS PatientSize|00101030 DS PatientWeight|00180015 CS BodyPartExamined|00180020 CS ScanningSequence
+|00180050 DS SliceThickness|00180060 DS KVP|00180080 DS RepetitionTime|00180081 DS EchoTime|00180087 DS MagneticFieldStrength|00180088 DS SpacingBetweenSlices
+|00181020 LO SoftwareVersions|00181030 LO ProtocolName|00181150 IS ExposureTime|00181151 IS XRayTubeCurrent|00181152 IS Exposure|00181164 DS ImagerPixelSpacing
+|00181210 SH ConvolutionKernel|00185100 CS PatientPosition|0020000D UI StudyInstanceUID|0020000E UI SeriesInstanceUID|00200010 SH StudyID|00200011 IS SeriesNumber
+|00200012 IS AcquisitionNumber|00200013 IS InstanceNumber|00200020 CS PatientOrientation|00200032 DS ImagePositionPatient|00200037 DS ImageOrientationPatient
+|00200052 UI FrameOfReferenceUID|00201040 LO PositionReferenceIndicator|00201041 DS SliceLocation|00280002 US SamplesPerPixel|00280004 CS PhotometricInterpretation
+|00280006 US PlanarConfiguration|00280008 IS NumberOfFrames|00280009 AT FrameIncrementPointer|00280010 US Rows|00280011 US Columns|00280030 DS PixelSpacing
+|00280034 IS PixelAspectRatio|00280100 US BitsAllocated|00280101 US BitsStored|00280102 US HighBit|00280103 US PixelRepresentation|00281050 DS WindowCenter
+|00281051 DS WindowWidth|00281052 DS RescaleIntercept|00281053 DS RescaleSlope|00281054 LO RescaleType|00281055 LO WindowCenterWidthExplanation
+|00282110 CS LossyImageCompression|00283010 SQ VOILUTSequence|00321032 PN RequestingPhysician|00321060 LO RequestedProcedureDescription
+|00400244 DA PerformedProcedureStepStartDate|00400245 TM PerformedProcedureStepStartTime|00400254 LO PerformedProcedureStepDescription
+|00400260 SQ PerformedProtocolCodeSequence|00400275 SQ RequestAttributesSequence|00540016 SQ RadiopharmaceuticalInformationSequence|7FE00010 OW PixelData`
+  .split('|').forEach(l => { const [t, vr, n] = l.trim().split(' '); DICT[parseInt(t, 16)] = [vr, n]; });
+
+function asciiAt(dv, off, n) { let s = ''; for (let i = 0; i < n; i++) s += String.fromCharCode(dv.getUint8(off + i)); return s; }
+
+function parseElements(dv, off, end, explicit, little, ds) {
+  while (off + 8 <= end) {
+    const g = dv.getUint16(off, little), e = dv.getUint16(off + 2, little);
+    const tag = ((g << 16) | e) >>> 0;
+    if (g === 0xFFFE) { off += 8; if (e === 0xE00D || e === 0xE0DD) return off; continue; }
+    let vr, len, hdr;
+    if (explicit) {
+      vr = String.fromCharCode(dv.getUint8(off + 4), dv.getUint8(off + 5));
+      if (EXPL_LONG.has(vr)) { len = dv.getUint32(off + 8, little); hdr = 12; } else { len = dv.getUint16(off + 6, little); hdr = 8; }
+    } else { vr = DICT[tag] ? DICT[tag][0] : 'UN'; len = dv.getUint32(off + 4, little); hdr = 8; }
+    const vOff = off + hdr;
+    if (len === 0xFFFFFFFF) {
+      if (tag === 0x7FE00010) {                       // encapsulated pixel data (always little endian items)
+        const frags = []; let p = vOff;
+        while (p + 8 <= dv.byteLength) {
+          const ie = dv.getUint16(p + 2, true), il = dv.getUint32(p + 4, true); p += 8;
+          if (ie === 0xE0DD) break;
+          frags.push({ off: p, len: il }); p += il;
+        }
+        if (ds) ds[tag] = { vr, off: vOff, len: p - vOff, frags };
+        off = p; continue;
+      }
+      off = skipSequence(dv, vOff, explicit, little);
+      if (ds) ds[tag] = { vr: 'SQ', off: vOff, len: off - vOff };
+      continue;
+    }
+    if (vOff + len > dv.byteLength) { if (ds) ds[tag] = { vr, off: vOff, len: Math.max(0, dv.byteLength - vOff) }; return dv.byteLength; }
+    if (ds) ds[tag] = { vr, off: vOff, len };
+    off = vOff + len;
+  }
+  return off;
+}
+function skipSequence(dv, p, explicit, little) {
+  while (p + 8 <= dv.byteLength) {
+    const g = dv.getUint16(p, little), e = dv.getUint16(p + 2, little), l = dv.getUint32(p + 4, little); p += 8;
+    if (g === 0xFFFE && e === 0xE0DD) return p;
+    if (g === 0xFFFE && e === 0xE000) { p = (l === 0xFFFFFFFF) ? parseElements(dv, p, dv.byteLength, explicit, little, null) : p + l; }
+    else return p;
+  }
+  return p;
+}
+
+function parseDicom(buf) {
+  const dv = new DataView(buf); const ds = {};
+  let off = 0, hasMeta = false;
+  if (buf.byteLength >= 132 && asciiAt(dv, 128, 4) === 'DICM') { off = 132; hasMeta = true; }
+  else if (buf.byteLength >= 8 && dv.getUint16(0, true) === 0x0002) hasMeta = true;
+  let ts = TS.IMPLICIT;
+  if (hasMeta) {
+    while (off + 8 <= buf.byteLength && dv.getUint16(off, true) === 0x0002) {
+      const e = dv.getUint16(off + 2, true), tag = (0x00020000 | e) >>> 0;
+      const vr = asciiAt(dv, off + 4, 2); let len, hdr;
+      if (EXPL_LONG.has(vr)) { len = dv.getUint32(off + 8, true); hdr = 12; } else { len = dv.getUint16(off + 6, true); hdr = 8; }
+      ds[tag] = { vr, off: off + hdr, len }; off += hdr + len;
+    }
+    const t = ds[0x00020010]; if (t) ts = asciiAt(dv, t.off, t.len).replace(/[\0\s]+$/, '');
+  } else if (buf.byteLength < 132 + 8 && buf.byteLength < 8) throw new Error('Not a DICOM file');
+  if (!hasMeta) { // guess encoding for raw datasets
+    const g = dv.getUint16(0, true); if (g !== 0x0008 && g !== 0x0010 && g !== 0x0018 && g !== 0x0020 && g !== 0x0028) throw new Error('Not a DICOM file');
+    const vr = asciiAt(dv, 4, 2); ts = /^[A-Z]{2}$/.test(vr) ? TS.EXPLICIT_LE : TS.IMPLICIT;
+  }
+  if (ts === TS.DEFLATE) throw new Error('Deflated transfer syntax is not supported');
+  const explicit = ts !== TS.IMPLICIT, little = ts !== TS.EXPLICIT_BE;
+  parseElements(dv, off, buf.byteLength, explicit, little, ds);
+  const d = { buf, dv, ds, ts, little, dec: null };
+  const cs = rawStr(d, 0x00080005, new TextDecoder('latin1'));
+  d.dec = new TextDecoder(/192/.test(cs) ? 'utf-8' : 'latin1');
+  return d;
+}
+function rawStr(d, tag, dec) { const e = d.ds[tag]; if (!e || !e.len) return ''; return dec.decode(new Uint8Array(d.buf, e.off, e.len)); }
+function getStr(d, tag) { return rawStr(d, tag, d.dec).replace(/[\0\s]+$/, '').replace(/^\s+/, ''); }
+function getNums(d, tag) { const s = getStr(d, tag); return s ? s.split('\\').map(parseFloat) : []; }
+function getUS(d, tag) { const e = d.ds[tag]; if (!e || e.len < 2) return undefined; return d.dv.getUint16(e.off, d.little); }
+
+function extractMeta(d) {
+  const s = t => getStr(d, t);
+  const pos = getNums(d, 0x00200032);
+  return {
+    sop: s(0x00080018) || s(0x00020003), study: s(0x0020000D), series: s(0x0020000E),
+    patientName: s(0x00100010).replace(/\^+/g, ' ').trim(), patientID: s(0x00100020), birthDate: s(0x00100030), sex: s(0x00100040),
+    studyDate: s(0x00080020), studyTime: s(0x00080030), description: s(0x00081030), accession: s(0x00080050), referring: s(0x00080090).replace(/\^+/g, ' ').trim(),
+    institution: s(0x00080080), modality: s(0x00080060) || 'OT', seriesNumber: parseInt(s(0x00200011)) || 0, seriesDesc: s(0x0008103E),
+    instanceNumber: parseInt(s(0x00200013)), z: pos.length === 3 ? pos[2] : NaN, sliceLocation: parseFloat(s(0x00201041)),
+    sliceThickness: parseFloat(s(0x00180050)), age: s(0x00101010), sourceAE: s(0x00020016)
+  };
+}
+function imageInfo(d) {
+  const g = t => getUS(d, t);
+  const photo = (getStr(d, 0x00280004) || 'MONOCHROME2').toUpperCase();
+  const info = {
+    rows: g(0x00280010) || 0, cols: g(0x00280011) || 0, bitsAlloc: g(0x00280100) || 16, bitsStored: g(0x00280101), pixelRep: g(0x00280103) || 0,
+    spp: g(0x00280002) || 1, planar: g(0x00280006) || 0, photo, frames: parseInt(getStr(d, 0x00280008)) || 1,
+    slope: getNums(d, 0x00281053)[0], intercept: getNums(d, 0x00281052)[0], wc: getNums(d, 0x00281050)[0], ww: getNums(d, 0x00281051)[0]
+  };
+  if (!isFinite(info.slope) || info.slope === 0) info.slope = 1;
+  if (!isFinite(info.intercept)) info.intercept = 0;
+  info.bitsStored = info.bitsStored || info.bitsAlloc;
+  let ps = getNums(d, 0x00280030); if (!(ps.length >= 2 && ps[0] > 0 && ps[1] > 0)) ps = getNums(d, 0x00181164);
+  info.spacing = (ps.length >= 2 && ps[0] > 0 && ps[1] > 0) ? ps : null;
+  info.isColor = info.spp >= 3 || /RGB|YBR/.test(photo);
+  return info;
+}
+
+function concatFrags(d, list) {
+  let total = 0; list.forEach(f => total += f.len);
+  const out = new Uint8Array(total); let p = 0;
+  list.forEach(f => { out.set(new Uint8Array(d.buf, f.off, f.len), p); p += f.len; });
+  return out;
+}
+function getFrameBytes(d, px, frames, f) {
+  const all = px.frags, frags = all.slice(1);
+  if (!frags.length) throw new Error('Empty encapsulated pixel data');
+  if (frames === 1) return concatFrags(d, frags);
+  if (frags.length === frames) return concatFrags(d, [frags[f]]);
+  const bot = all[0];
+  if (bot.len >= 4 * frames) {
+    const offs = []; for (let i = 0; i < frames; i++) offs.push(d.dv.getUint32(bot.off + 4 * i, true));
+    const start = offs[f], end = f + 1 < frames ? offs[f + 1] : Infinity; let pos = 0; const list = [];
+    for (const fr of frags) { if (pos >= start && pos < end) list.push(fr); pos += fr.len + 8; }
+    if (list.length) return concatFrags(d, list);
+  }
+  const groups = [];
+  for (const fr of frags) { const b = new Uint8Array(d.buf, fr.off, Math.min(2, fr.len)); if ((b[0] === 0xFF && b[1] === 0xD8) || !groups.length) groups.push([fr]); else groups[groups.length - 1].push(fr); }
+  if (groups[f]) return concatFrags(d, groups[f]);
+  throw new Error('Cannot locate frame ' + (f + 1));
+}
+function decodeRLE(bytes, rows, cols, spp, bitsAlloc) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const nseg = dv.getUint32(0, true), offs = [];
+  for (let i = 0; i < nseg; i++) offs.push(dv.getUint32(4 + 4 * i, true));
+  const n = rows * cols, bpp = bitsAlloc / 8, out = new Uint8Array(n * spp * bpp);
+  for (let s = 0; s < nseg; s++) {
+    const sample = Math.floor(s / bpp), byteIdx = bpp - 1 - (s % bpp);
+    let p = offs[s]; const end = s + 1 < nseg ? offs[s + 1] : bytes.length; let px = 0;
+    while (px < n && p < end) {
+      let c = bytes[p++]; if (c > 127) c -= 256;
+      if (c >= 0) { for (let k = 0; k <= c; k++) { const v = bytes[p++]; if (px < n) { out[(px * spp + sample) * bpp + byteIdx] = v; px++; } } }
+      else if (c !== -128) { const v = bytes[p++]; for (let k = 0; k < 1 - c && px < n; k++) { out[(px * spp + sample) * bpp + byteIdx] = v; px++; } }
+    }
+  }
+  return out;
+}
+function fromNative(dv, off, little, info, planar) {
+  const { rows: h, cols: w, spp, bitsAlloc, bitsStored, pixelRep, slope, intercept } = info; const n = w * h;
+  if (!info.isColor) {
+    const out = new Float32Array(n); let min = Infinity, max = -Infinity;
+    const signed = pixelRep === 1, shift = 32 - bitsStored, mask = bitsStored < 32 ? (2 ** bitsStored) - 1 : 0xFFFFFFFF;
+    for (let i = 0; i < n; i++) {
+      let v;
+      if (bitsAlloc === 8) v = dv.getUint8(off + i);
+      else if (bitsAlloc === 16) v = dv.getUint16(off + 2 * i, little);
+      else if (bitsAlloc === 32) v = dv.getUint32(off + 4 * i, little);
+      else throw new Error(bitsAlloc + '-bit images are not supported');
+      if (signed) v = (v << shift) >> shift; else if (bitsStored < bitsAlloc) v = v & mask;
+      v = v * slope + intercept; out[i] = v; if (v < min) min = v; if (v > max) max = v;
+    }
+    return { w, h, color: false, gray: out, min, max };
+  }
+  if (bitsAlloc !== 8) throw new Error('Only 8-bit colour images are supported');
+  const rgba = new Uint8ClampedArray(n * 4), ybr = info.photo.startsWith('YBR');
+  for (let i = 0; i < n; i++) {
+    let r, g, b;
+    if (planar === 1) { r = dv.getUint8(off + i); g = dv.getUint8(off + n + i); b = dv.getUint8(off + 2 * n + i); }
+    else { r = dv.getUint8(off + 3 * i); g = dv.getUint8(off + 3 * i + 1); b = dv.getUint8(off + 3 * i + 2); }
+    if (ybr) { const y = r, cb = g - 128, cr = b - 128; r = y + 1.402 * cr; g = y - 0.344136 * cb - 0.714136 * cr; b = y + 1.772 * cb; }
+    const j = 4 * i; rgba[j] = r; rgba[j + 1] = g; rgba[j + 2] = b; rgba[j + 3] = 255;
+  }
+  return { w, h, color: true, rgba };
+}
+async function decodeBrowserImage(bytes, mime, info) {
+  const bmp = await createImageBitmap(new Blob([bytes], { type: mime }));
+  const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(bmp, 0, 0);
+  const id = x.getImageData(0, 0, c.width, c.height).data, w = c.width, h = c.height, n = w * h;
+  if (info.isColor) return { w, h, color: true, rgba: id };
+  const out = new Float32Array(n); let min = Infinity, max = -Infinity;
+  for (let i = 0; i < n; i++) { const v = id[4 * i] * info.slope + info.intercept; out[i] = v; if (v < min) min = v; if (v > max) max = v; }
+  return { w, h, color: false, gray: out, min, max };
+}
+async function decodeFrame(d, info, f) {
+  const px = d.ds[0x7FE00010]; if (!px) throw new Error('No pixel data in this object');
+  if (!info.rows || !info.cols) throw new Error('Missing image dimensions');
+  if (px.frags) {
+    const bytes = getFrameBytes(d, px, info.frames, f);
+    if (d.ts === TS.RLE) { const raw = decodeRLE(bytes, info.rows, info.cols, info.spp, info.bitsAlloc); return fromNative(new DataView(raw.buffer), 0, true, info, 0); }
+    if (JPEG_BROWSER.has(d.ts)) return decodeBrowserImage(bytes, 'image/jpeg', info);
+    if (J2K.has(d.ts)) { try { return await decodeBrowserImage(bytes, 'image/jp2', info); } catch (e) { /* fallthrough */ } }
+    throw new Error('Compressed transfer syntax not supported in this browser:\n' + (TS_NAMES[d.ts] || d.ts));
+  }
+  const frameBytes = info.rows * info.cols * info.spp * (info.bitsAlloc / 8), off = px.off + f * frameBytes;
+  if (off + frameBytes > d.buf.byteLength) throw new Error('Pixel data is truncated');
+  return fromNative(d.dv, off, d.little, info, info.planar);
+}
+
+/* ---------- minimal DICOM writer (Explicit VR LE) used for the demo studies ---------- */
+function dcmElement(tag, vr, val) {
+  let bytes;
+  if (val instanceof Uint8Array) bytes = val;
+  else if (vr === 'US' || vr === 'UL') {
+    const arr = [].concat(val), sz = vr === 'US' ? 2 : 4; bytes = new Uint8Array(arr.length * sz); const v = new DataView(bytes.buffer);
+    arr.forEach((x, i) => sz === 2 ? v.setUint16(i * 2, x, true) : v.setUint32(i * 4, x, true));
+  } else { let s = String(val); if (s.length % 2) s += vr === 'UI' ? '\0' : ' '; bytes = new TextEncoder().encode(s); }
+  if (bytes.length % 2) { const b = new Uint8Array(bytes.length + 1); b.set(bytes); bytes = b; }
+  const long = EXPL_LONG.has(vr), h = new Uint8Array(long ? 12 : 8), v = new DataView(h.buffer);
+  v.setUint16(0, tag >>> 16, true); v.setUint16(2, tag & 0xFFFF, true); h[4] = vr.charCodeAt(0); h[5] = vr.charCodeAt(1);
+  if (long) v.setUint32(8, bytes.length, true); else v.setUint16(6, bytes.length, true);
+  return [h, bytes];
+}
+function dcmWrite(sopClass, sop, elems, sourceAE) {
+  const meta = [dcmElement(0x00020001, 'OB', new Uint8Array([0, 1])), dcmElement(0x00020002, 'UI', sopClass), dcmElement(0x00020003, 'UI', sop),
+    dcmElement(0x00020010, 'UI', TS.EXPLICIT_LE), dcmElement(0x00020012, 'UI', '2.25.300811182317031981'), dcmElement(0x00020013, 'SH', 'PERSISTVISION')];
+  if (sourceAE) meta.push(dcmElement(0x00020016, 'AE', sourceAE));
+  let metaLen = 0; meta.forEach(([h, b]) => metaLen += h.length + b.length);
+  const parts = [new Uint8Array(128), new TextEncoder().encode('DICM'), ...dcmElement(0x00020000, 'UL', metaLen)];
+  meta.forEach(p => parts.push(...p));
+  elems.slice().sort((a, b) => a[0] - b[0]).forEach(([t, vr, val]) => parts.push(...dcmElement(t, vr, val)));
+  let total = 0; parts.forEach(p => total += p.length);
+  const out = new Uint8Array(total); let o = 0; parts.forEach(p => { out.set(p, o); o += p.length; });
+  return out.buffer;
+}
+function newUID() { const b = crypto.getRandomValues(new Uint32Array(4)); let s = '' + (1 + (b[0] % 9)); for (const x of b) s += String(x).padStart(10, '0').slice(0, 9); return '2.25.' + s; }
+// ==CORE END==
+
+/* ======================= DEMO DATA GENERATOR ======================= */
+function phantomSlice(ellipses, bg, z, N, noise) {
+  const out = new Int16Array(N * N);
+  const act = ellipses.map(e => { const [cx, cy, a, b, ang, val, cz, c] = e; const k = 1 - ((z - (cz || 0)) / (c || 1)) ** 2; return k > 0 ? { cx, cy, a: a * Math.sqrt(k), b: b * Math.sqrt(k), co: Math.cos(ang * Math.PI / 180), si: Math.sin(ang * Math.PI / 180), val } : null; }).filter(Boolean);
+  for (let j = 0; j < N; j++) { const y = (j + 0.5) / N * 2 - 1;
+    for (let i = 0; i < N; i++) { const x = (i + 0.5) / N * 2 - 1; let v = bg;
+      for (const e of act) { const dx = x - e.cx, dy = y - e.cy, u = dx * e.co + dy * e.si, w = -dx * e.si + dy * e.co; if ((u / e.a) ** 2 + (w / e.b) ** 2 <= 1) v = e.val; }
+      v += (Math.random() + Math.random() + Math.random() - 1.5) * noise; out[j * N + i] = Math.round(v);
+    } }
+  return out;
+}
+const HEAD_CT = [[0,0,0.69,0.92,0,900,0,0.95],[0,-0.0184,0.6624,0.874,0,35,0,0.9],[0.22,0,0.11,0.31,-18,6,0.1,0.35],[-0.22,0,0.16,0.41,18,6,0.1,0.35],
+  [0,0.35,0.21,0.25,0,48,-0.2,0.4],[0,0.1,0.046,0.046,0,70,0,0.5],[0,-0.1,0.046,0.046,0,70,0.05,0.5],[-0.08,-0.605,0.046,0.023,0,80,-0.3,0.3],[0,-0.605,0.023,0.023,0,80,-0.3,0.3],[0.06,-0.605,0.023,0.046,0,80,-0.3,0.3],[0.3,-0.45,0.06,0.06,0,65,0.45,0.2]];
+const ABD_CT = [[0,0,0.92,0.66,0,-100,0,1.6],[0,0,0.86,0.6,0,40,0,1.6],[-0.38,-0.12,0.36,0.32,10,62,0.1,0.9],[0.52,-0.08,0.14,0.22,-20,50,0.2,0.6],
+  [-0.33,0.28,0.1,0.15,20,32,-0.3,0.5],[0.33,0.28,0.1,0.15,-20,32,-0.3,0.5],[0,0.42,0.13,0.11,0,700,0,2],[0,0.42,0.09,0.08,0,280,0,2],[0,0.56,0.05,0.04,0,20,0,2],
+  [0.06,0.27,0.05,0.05,0,190,0,2],[-0.1,0.25,0.06,0.06,0,170,0,2],[-0.42,-0.1,0.36,0.42,0,-850,0.95,0.45],[0.42,-0.1,0.36,0.42,0,-850,0.95,0.45],[-0.3,-0.2,0.05,0.05,0,15,0.15,0.12]];
+const HEAD_MR = HEAD_CT.map((e, i) => { const v = [40, 620, 1500, 1500, 820, 900, 900, 980, 980, 980, 1250][i]; const c = e.slice(); c[5] = v; return c; });
+
+async function generateDemo(onProgress) {
+  const files = []; const today = new Date();
+  const ymd = dd => { const t = new Date(today); t.setDate(t.getDate() - dd); return t.toISOString().slice(0, 10).replace(/-/g, ''); };
+  const studies = [
+    { pn: 'PHANTOM^ALEX', pid: 'PV-000123', dob: '19780412', sex: 'M', date: ymd(0), time: '091530', desc: 'CT HEAD WITHOUT CONTRAST', acc: 'ACC10021', mod: 'CT', ae: 'CT_SCANNER_01', inst: 'PersistentVision Demo Hospital',
+      series: [{ desc: 'Axial 5mm Brain', n: 36, ell: HEAD_CT, bg: -1000, N: 256, wc: 40, ww: 80, sp: 0.9, th: 5, noise: 6 }] },
+    { pn: 'PHANTOM^ALEX', pid: 'PV-000123', dob: '19780412', sex: 'M', date: ymd(3), time: '140210', desc: 'CT ABDOMEN PELVIS WITH CONTRAST', acc: 'ACC10007', mod: 'CT', ae: 'CT_SCANNER_02', inst: 'PersistentVision Demo Hospital',
+      series: [{ desc: 'Axial 3mm Soft tissue', n: 48, ell: ABD_CT, bg: -1000, N: 256, wc: 50, ww: 400, sp: 1.4, th: 3, noise: 10 },
+               { desc: 'Axial 3mm Lung', n: 48, ell: ABD_CT, bg: -1000, N: 256, wc: -600, ww: 1500, sp: 1.4, th: 3, noise: 18 }] },
+    { pn: 'SAMPLE^MARIA', pid: 'PV-004567', dob: '19900921', sex: 'F', date: ymd(12), time: '103000', desc: 'MRI BRAIN', acc: 'ACC20991', mod: 'MR', ae: 'MR_SUITE_A', inst: 'PersistentVision Imaging Center',
+      series: [{ desc: 'T2 AX TSE', n: 24, ell: HEAD_MR, bg: 0, N: 256, wc: 700, ww: 1400, sp: 0.9, th: 5, noise: 25, mr: true }] }
+  ];
+  let total = 0, done = 0; studies.forEach(s => s.series.forEach(se => total += se.n));
+  for (const st of studies) {
+    const studyUID = newUID();
+    for (let si = 0; si < st.series.length; si++) {
+      const se = st.series[si], seriesUID = newUID(), frUID = newUID();
+      for (let k = 0; k < se.n; k++) {
+        const z = -0.92 + 1.84 * k / (se.n - 1), zmm = (k - se.n / 2) * se.th;
+        let px = phantomSlice(se.ell, se.bg, z, se.N, se.noise);
+        if (se.mr) for (let i = 0; i < px.length; i++) if (px[i] < 0) px[i] = -px[i];
+        const sop = newUID(), sopClass = se.mr ? '1.2.840.10008.5.1.4.1.1.4' : '1.2.840.10008.5.1.4.1.1.2';
+        const stored = se.mr ? px : px.map(v => Math.max(0, v + 1024));   // CT stored with intercept -1024
+        const el = [
+          [0x00080005, 'CS', 'ISO_IR 100'], [0x00080008, 'CS', 'ORIGINAL\\PRIMARY\\AXIAL'], [0x00080016, 'UI', sopClass], [0x00080018, 'UI', sop],
+          [0x00080020, 'DA', st.date], [0x00080030, 'TM', st.time], [0x00080050, 'SH', st.acc], [0x00080060, 'CS', st.mod], [0x00080070, 'LO', 'PersistentVision Synthetic'],
+          [0x00080080, 'LO', st.inst], [0x00080090, 'PN', 'REFERRER^DEMO'], [0x00081030, 'LO', st.desc], [0x0008103E, 'LO', se.desc],
+          [0x00100010, 'PN', st.pn], [0x00100020, 'LO', st.pid], [0x00100030, 'DA', st.dob], [0x00100040, 'CS', st.sex],
+          [0x00180050, 'DS', String(se.th)], [0x0020000D, 'UI', studyUID], [0x0020000E, 'UI', seriesUID], [0x00200010, 'SH', '1'], [0x00200011, 'IS', String(si + 1)],
+          [0x00200013, 'IS', String(k + 1)], [0x00200032, 'DS', `${-se.N * se.sp / 2}\\${-se.N * se.sp / 2}\\${zmm}`], [0x00200037, 'DS', '1\\0\\0\\0\\1\\0'],
+          [0x00200052, 'UI', frUID], [0x00201041, 'DS', String(zmm)],
+          [0x00280002, 'US', 1], [0x00280004, 'CS', 'MONOCHROME2'], [0x00280010, 'US', se.N], [0x00280011, 'US', se.N], [0x00280030, 'DS', `${se.sp}\\${se.sp}`],
+          [0x00280100, 'US', 16], [0x00280101, 'US', se.mr ? 12 : 16], [0x00280102, 'US', se.mr ? 11 : 15], [0x00280103, 'US', 0],
+          [0x00281050, 'DS', String(se.wc)], [0x00281051, 'DS', String(se.ww)],
+          [0x7FE00010, 'OW', new Uint8Array(new Uint16Array(stored).buffer)]
+        ];
+        if (!se.mr) el.push([0x00281052, 'DS', '-1024'], [0x00281053, 'DS', '1'], [0x00281054, 'LO', 'HU']);
+        files.push(new File([dcmWrite(sopClass, sop, el, st.ae)], `demo_${files.length}.dcm`));
+        done++; if (done % 6 === 0) { onProgress && onProgress(done / total, `Generating demo images ${done}/${total}`); await new Promise(r => setTimeout(r)); }
+      }
+    }
+  }
+  return files;
+}
+
+/* ======================= STORAGE (IndexedDB) ======================= */
+const DB = {
+  db: null,
+  memory: true, memoryStudies: new Map(), memoryInstances: new Map(),
+  open() { return new Promise((res, rej) => {
+    if (!window.indexedDB) { this.memory = true; res(); return; }
+    let r; try { r = indexedDB.open('PersistentVision', 1); } catch (e) { this.memory = true; res(); return; }
+    r.onupgradeneeded = () => { const d = r.result; const s = d.createObjectStore('instances', { keyPath: 'sop' }); s.createIndex('study', 'study'); d.createObjectStore('studies', { keyPath: 'study' }); };
+    r.onsuccess = () => { this.db = r.result; this.memory = !this.db; res(); }; r.onerror = () => { this.memory = true; res(); }; r.onblocked = () => { this.memory = true; res(); }; }); },
+  store(n, m = 'readonly') { if (!this.db) throw new Error('IndexedDB unavailable'); return this.db.transaction(n, m).objectStore(n); },
+  req(r) { return new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  allStudies() { return this.memory ? Promise.resolve([...this.memoryStudies.values()]) : this.req(this.store('studies').getAll()); },
+  getStudy(uid) { return this.memory ? Promise.resolve(this.memoryStudies.get(uid)) : this.req(this.store('studies').get(uid)); },
+  putStudy(s) { if (this.memory) { this.memoryStudies.set(s.study, s); return Promise.resolve(s.study); } return this.req(this.store('studies', 'readwrite').put(s)); },
+  hasInstance(sop) { return this.memory ? Promise.resolve(this.memoryInstances.has(sop) ? 1 : 0) : this.req(this.store('instances').count(sop)); },
+  putInstance(o) { if (this.memory) { this.memoryInstances.set(o.sop, o); return Promise.resolve(o.sop); } return this.req(this.store('instances', 'readwrite').put(o)); },
+  instancesOf(uid) { return this.memory ? Promise.resolve([...this.memoryInstances.values()].filter(o => o.study === uid)) : this.req(this.store('instances').index('study').getAll(uid)); },
+  async deleteStudy(uid) {
+    if (this.memory) { for (const [k, v] of this.memoryInstances) if (v.study === uid) this.memoryInstances.delete(k); this.memoryStudies.delete(uid); return; }
+    const keys = await this.req(this.store('instances').index('study').getAllKeys(uid));
+    await new Promise((res, rej) => { const tx = this.db.transaction(['instances', 'studies'], 'readwrite'); const s = tx.objectStore('instances');
+      keys.forEach(k => s.delete(k)); tx.objectStore('studies').delete(uid); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+  }
+};
+
+/* ======================= UI HELPERS ======================= */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtDate = s => (s && s.length >= 8) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : (s || '');
+const fmtTime = s => (s && s.length >= 4) ? `${s.slice(0, 2)}:${s.slice(2, 4)}` : '';
+function progress(frac, text) { const p = $('#progress'); if (frac == null) { p.classList.add('hidden'); return; } p.classList.remove('hidden'); p.querySelector('i').style.width = (frac * 100).toFixed(1) + '%'; p.querySelector('span').textContent = text; }
+async function updateStorage() { if (DB.memory) { $('#storageInfo').textContent = 'Session-only storage (preview mode)'; return; } try { if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate(); $('#storageInfo').textContent = `Local storage: ${(e.usage / 1048576).toFixed(1)} MB used`; } } catch (e) {} }
+
+const ICONS = {
+  back: '<path d="M15 18l-6-6 6-6"/>',
+  wl: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>',
+  pan: '<path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"/>',
+  zoom: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M10.5 7.5v6M7.5 10.5h6"/>',
+  scroll: '<path d="M12 3l9 4.5-9 4.5-9-4.5z"/><path d="M3 12l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5"/>',
+  length: '<path d="M4 20L20 4"/><path d="M7 17l-2-2M10 14l-1.5-1.5M13 11l-2-2M16 8l-1.5-1.5"/>',
+  angle: '<path d="M4 20h16M4 20L15 5"/><path d="M10 20a6 6 0 0 0-2.4-4.8"/>',
+  rect: '<rect x="4" y="6" width="16" height="12" rx="1" stroke-dasharray="3 2"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  invert: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 21L21 3v18z" fill="currentColor"/>',
+  rotate: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+  flipH: '<path d="M12 3v18"/><path d="M9 7L3 17h6zM15 7l6 10h-6z"/>',
+  flipV: '<path d="M3 12h18"/><path d="M7 9L17 3v6zM7 15l10 6v-6z"/>',
+  reset: '<path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 4v5h5"/>',
+  play: '<path d="M7 4l13 8-13 8z"/>', pause: '<path d="M7 4v16M17 4v16"/>',
+  tags: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>',
+  camera: '<path d="M4 7h3l2-3h6l2 3h3v13H4z"/><circle cx="12" cy="13" r="4"/>',
+  full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  ai: '<path d="M10 3l1.7 4.3L16 9l-4.3 1.7L10 15l-1.7-4.3L4 9l4.3-1.7z"/><path d="M18 13l.9 2.1L21 16l-2.1.9L18 19l-.9-2.1L15 16l2.1-.9z"/><path d="M18 3v3M16.5 4.5h3"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/>'
+};
+function setIcon(el, name) { el.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>`; }
+document.querySelectorAll('[data-icon]').forEach(b => setIcon(b, b.dataset.icon));
+
+/* ======================= IMPORT ======================= */
+async function importFiles(files) {
+  files = [...files]; if (!files.length) return;
+  try { if (navigator.storage && navigator.storage.persist) Promise.resolve(navigator.storage.persist()).catch(() => {}); } catch (e) {}
+  const touched = new Map(); let ok = 0, dup = 0, skip = 0;
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    if (i % 3 === 0) progress(i / files.length, `Importing ${i + 1} / ${files.length}  —  ${f.name}`);
+    try {
+      if (f.size < 132) { skip++; continue; }
+      const buf = await f.arrayBuffer(); const d = parseDicom(buf); const m = extractMeta(d);
+      if (!m.sop || !m.study || !d.ds[0x7FE00010]) { skip++; continue; }
+      if (await DB.hasInstance(m.sop)) { dup++; continue; }
+      await DB.putInstance({ sop: m.sop, study: m.study, series: m.series, buf });
+      let st = touched.get(m.study) || await DB.getStudy(m.study);
+      if (!st) st = { study: m.study, patientName: m.patientName, patientID: m.patientID, birthDate: m.birthDate, sex: m.sex, studyDate: m.studyDate, studyTime: m.studyTime,
+        description: m.description, accession: m.accession, referring: m.referring, institution: m.institution, sourceAE: m.sourceAE, storage: 'local', modalities: [], series: {}, numSeries: 0, numImages: 0, added: Date.now() };
+      if (!st.modalities.includes(m.modality)) st.modalities.push(m.modality);
+      if (!st.series[m.series]) { st.series[m.series] = { number: m.seriesNumber, desc: m.seriesDesc, modality: m.modality, count: 0 }; st.numSeries++; }
+      st.series[m.series].count++; st.numImages++;
+      if (!st.sourceAE && m.sourceAE) st.sourceAE = m.sourceAE;
+      touched.set(m.study, st); ok++;
+    } catch (e) { skip++; }
+  }
+  for (const st of touched.values()) await DB.putStudy(st);
+  progress(null);
+  notify(`Imported ${ok} image${ok === 1 ? '' : 's'} into ${touched.size} stud${touched.size === 1 ? 'y' : 'ies'}` + (dup ? ` · ${dup} already stored` : '') + (skip ? ` · ${skip} skipped (not DICOM images)` : ''), ok ? 'success' : (skip ? 'warning' : 'info'));
+  await refreshStudies(); updateStorage();
+}
+async function filesFromDrop(dt) {
+  const entries = [...(dt.items || [])].map(i => i.webkitGetAsEntry ? i.webkitGetAsEntry() : null).filter(Boolean);
+  if (!entries.length) return [...dt.files];
+  const out = [];
+  async function walk(en) {
+    if (en.isFile) out.push(await new Promise((res, rej) => en.file(res, rej)));
+    else if (en.isDirectory) { const r = en.createReader(); let batch; do { batch = await new Promise((res, rej) => r.readEntries(res, rej)); for (const b of batch) await walk(b); } while (batch.length); }
+  }
+  for (const en of entries) await walk(en);
+  return out;
+}
+
+/* ======================= SEARCH PAGE ======================= */
+/* Implements the "Search of studies" window behaviour described in the MedDream viewing-functionalities manual:
+   criteria fields (ID, Name, Accession, Modality, Description, Source AE – Enter to search), study-date quick picks
+   (1d/3d/1w/1m/1y/Any) + From/To interval, modality pick list with customisation (saved in local storage), storage
+   selector, reported / not-reported filter, sortable columns, paging, tick-box marking for Export/Forward, click to open,
+   Ctrl+click to open in a new tab, create / edit report icons, and Export / Forward / Language / Notifications /
+   User details / System menu tools. */
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem('pv.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('pv.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+const ALL_MODS = ['CR','CT','DX','ECG','EPS','ES','IO','IVUS','MG','MR','NM','OT','OP','OPT','OCT','PT','PX','RF','RG','SM','SR','SC','XA','US','XC','LIVE'];
+const SETTINGS = Object.assign({ dayFilter: 'any', pageSize: 20, defaultMods: ['CR', 'CT', 'DX', 'MR'], singleModality: false }, LS.get('settings', {}));
+const S = {
+  studies: [], view: [], sort: { k: 'studyDate', dir: -1 }, sel: new Set(), page: 1, pageSize: SETTINGS.pageSize,
+  range: SETTINGS.dayFilter, mods: new Set(LS.get('pickedMods', [])), visibleMods: LS.get('visibleMods', SETTINGS.defaultMods),
+  storage: LS.get('storage', 'all'), reported: 'all', f: {}
+};
+const REPORTS = LS.get('reports', {});
+const COLS = [
+  { k: 'patientID', t: 'ID', f: 'patientID' }, { k: 'patientName', t: 'Name', f: 'patientName' }, { k: 'accession', t: 'Accession', f: 'accession' },
+  { k: 'modalities', t: 'Modality', f: 'modality' }, { k: 'description', t: 'Description', f: 'description' },
+  { k: 'studyDate', t: 'Date Time' }, { k: 'added', t: 'Received On' }, { k: 'sourceAE', t: 'Source AE', f: 'sourceAE' }
+];
+const HICONS = {
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>',
+  clear: '<path d="M6 6l12 12M18 6L6 18"/>',
+  export: '<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>',
+  forward: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4M9 10h6M13 8l2 2-2 2"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  user: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.5 18.5a6.5 6.5 0 0 1 11 0"/>',
+  sys: '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="1.6" fill="currentColor"/><circle cx="15" cy="12" r="1.6" fill="currentColor"/><circle cx="8" cy="18" r="1.6" fill="currentColor"/>',
+  eye: '<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>',
+  rptNew: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',
+  rptEdit: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 11h6M9 14h6M9 17h4"/>',
+  filter: '<path d="M4 5h16l-6 8v6l-4-2v-4z"/>'
+};
+const hsvg = n => `<svg viewBox="0 0 24 24">${HICONS[n]}</svg>`;
+document.querySelectorAll('[data-hicon]').forEach(b => b.innerHTML = hsvg(b.dataset.hicon));
+
+/* ---------- notifications (severity, auto-hide 5 s, max 4 visible, summary, list window) ---------- */
+const NT = { list: [], shown: [], queue: [], seq: 0 };
+function notify(msg, sev = 'info') {
+  const n = { id: ++NT.seq, msg, sev, time: new Date() };
+  NT.list = NT.list.filter(x => x.msg !== msg); NT.list.push(n);   // identical notification replaces the previous one
+  if (NT.shown.length < 4) showNotif(n); else NT.queue.push(n);
+  renderNotifStack(); updateBell();
+}
+function toast(msg, sev) { notify(msg, sev || 'info'); }
+function showNotif(n) { NT.shown.push(n); n.timer = setTimeout(() => hideNotif(n.id), 5000); }
+function hideNotif(id) {
+  const i = NT.shown.findIndex(x => x.id === id); if (i < 0) return;
+  clearTimeout(NT.shown[i].timer); NT.shown.splice(i, 1);
+  while (NT.shown.length < 4 && NT.queue.length) showNotif(NT.queue.shift());
+  renderNotifStack();
+}
+const SEV_SIGN = { success: '✓', info: 'i', warning: '!', error: '!' }, SEV_RANK = { success: 0, info: 1, warning: 2, error: 3 };
+function renderNotifStack() {
+  const box = $('#notifStack');
+  let h = NT.shown.map(n => `<div class="nt ${n.sev}"><span class="sv">${SEV_SIGN[n.sev]}</span><div class="tx">${esc(n.msg)}</div><span class="x" data-nx="${n.id}">×</span></div>`).join('');
+  if (NT.queue.length) {
+    const top = NT.queue.reduce((m, n) => SEV_RANK[n.sev] > SEV_RANK[m] ? n.sev : m, 'success');
+    h += `<div class="nt ${top}"><span class="sv">${SEV_SIGN[top]}</span><div class="tx">There are ${NT.queue.length} more message${NT.queue.length > 1 ? 's' : ''} to read<br><a data-nact="list">List of all notifications</a> · <a data-nact="hide">Hide All</a></div></div>`;
+  }
+  box.innerHTML = h;
+}
+$('#notifStack').addEventListener('click', e => {
+  const x = e.target.closest('[data-nx]'); if (x) return hideNotif(+x.dataset.nx);
+  const a = e.target.closest('[data-nact]'); if (!a) return;
+  if (a.dataset.nact === 'hide') { NT.shown.forEach(n => clearTimeout(n.timer)); NT.shown = []; NT.queue = []; renderNotifStack(); }
+  else showNotifList();
+});
+function updateBell() { const err = NT.list.filter(n => n.sev === 'error').length; $('#hNotif').innerHTML = hsvg('bell') + (err ? `<span class="badge">${err}</span>` : ''); }
+function showNotifList() {
+  const render = () => {
+    $('#dlgBody').innerHTML = NT.list.length ? NT.list.slice().reverse().map(n => `<div class="nt ${n.sev}" style="margin-bottom:8px"><span class="sv">${SEV_SIGN[n.sev]}</span><div class="tx"><div class="tm">${n.time.toLocaleTimeString()}</div>${esc(n.msg)}</div><span class="x" data-del="${n.id}" title="Delete">×</span></div>`).join('')
+      : '<p style="color:var(--mut)">No notifications.</p>';
+  };
+  openDlg('Notifications', '', '<button class="btn" id="nClearAll">Clear All</button><button class="btn" data-close>Close</button>');
+  render();
+  $('#dlgBody').onclick = e => { const d = e.target.closest('[data-del]'); if (d) { NT.list = NT.list.filter(n => n.id !== +d.dataset.del); render(); updateBell(); } };
+  $('#nClearAll').onclick = () => { NT.list = []; render(); updateBell(); };
+}
+
+/* ---------- generic dialog & dropdown menus ---------- */
+function openDlg(title, body, foot, wide) {
+  $('#dlgTitle').textContent = title; $('#dlgBody').innerHTML = body; $('#dlgFoot').innerHTML = foot || '<button class="btn" data-close>Close</button>';
+  $('#dlgBox').classList.toggle('wide', !!wide); $('#dlg').classList.remove('hidden'); $('#dlgBody').onclick = null;
+}
+function closeDlg() { $('#dlg').classList.add('hidden'); }
+$('#dlg').addEventListener('click', e => { if (e.target.id === 'dlg' || e.target.closest('[data-close]') || e.target.closest('#dlgX')) closeDlg(); });
+function popMenu(anchor, html, right) {
+  closeMenus(); const m = document.createElement('div'); m.className = 'menu' + (right ? ' right' : ''); m.innerHTML = html;
+  anchor.parentElement.style.position = 'relative'; anchor.parentElement.appendChild(m); m.addEventListener('click', e => e.stopPropagation()); return m;
+}
+function closeMenus() { document.querySelectorAll('.menu,.modmore').forEach(m => m.remove()); }
+document.addEventListener('click', e => { if (!e.target.closest('.menu,.modmore,[data-menu]')) closeMenus(); });
+
+function openAssignmentWorkflow() {
+  const stages = [
+    ['Radiologist / Glen define clinical expectations', 'Clinical owner'], ['Define severity scoring rules', "Peeyush's area"], ['Implement AI/LLM classification', "Peeyush's area"],
+    ["Peeyush's Python processing", "Peeyush's area"], ['Summary + recommendation + severity', 'Structured AI result'], ['Update/create appropriate DICOM output', 'DICOM processing'],
+    ['Hand off to API', 'Integration boundary'], ['Balavijay FastAPI', 'API owner'], ['React UI', 'Application layer'], ['DICOM Web Viewer', 'Clinical viewing'],
+    ['Verify a single DICOM case', 'End-to-end validation'], ['Review with Glen', 'Clinical sign-off']
+  ];
+  const stepHtml = stages.map((s, i) => `<div class="wfstep"><span class="wn">${i + 1}</span><div><b>${s[0]}</b><small>${s[1]}</small></div></div>`).join('');
+  openDlg("Peeyush's assignment — complete workflow", `<div class="wfintro"><h3>One complete workflow</h3><p>Clinical expectations flow into severity rules, AI classification, Python processing, DICOM output, API/UI integration and a radiologist-reviewed single-case validation.</p></div>
+    <div class="wfgrid"><div class="wfcard"><h4>End-to-end flow</h4>${stepHtml}</div><div class="wfcard"><h4>Six concrete deliverables</h4>
+      <div class="deliver"><b>1. Severity definition</b><span>Specify Critical, High, Moderate and Low. Input: clinical/imaging findings. Output: severity, reason and confidence.</span></div>
+      <div class="deliver"><b>2. Severity-classification code</b><span>A Python function or module that returns structured severity output.</span></div>
+      <div class="deliver"><b>3. DICOM processing code</b><span>Receive the DICOM input, process the case and produce the AI/report result.</span></div>
+      <div class="deliver"><b>4. Updated DICOM/report</b><span>Create the appropriate DICOM output containing summary, recommendation, severity, reason and confidence.</span></div>
+      <div class="deliver"><b>5. Integration package</b><span>Provide Balavijay with runnable Python, dependencies and a clear input/output contract for FastAPI.</span></div>
+      <div class="deliver"><b>6. Single-case validation and Glen review</b><span>Run one DICOM case end to end, verify the viewer/API output and capture Glen's clinical feedback.</span></div>
+      <div class="contract">INPUT
+DICOM case + clinical/imaging findings
+
+STRUCTURED OUTPUT
+{
+  "summary": "...",
+  "recommendation": "...",
+  "severity": "Critical | High | Moderate | Low",
+  "reason": "...",
+  "confidence": 0-100
+}
+
+HANDOFF
+Python processing → DICOM output → Balavijay FastAPI → React UI → DICOM Web Viewer</div>
+    </div>`, '<button class="btn" data-close>Close</button>', true);
+}
+$('#hWorkflow').onclick = openAssignmentWorkflow;
+
+/* ---------- search criteria bar ---------- */
+const iso = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+function applyRange(r) {
+  S.range = r; document.querySelectorAll('#dateChips button').forEach(b => b.classList.toggle('on', b.dataset.d === r));
+  if (r === 'any' || r === 'custom') { if (r === 'any') { $('#fFrom').value = ''; $('#fTo').value = ''; } return; }
+  const t = new Date(), f = new Date();
+  if (r === '3d') f.setDate(f.getDate() - 2); else if (r === '1w') f.setDate(f.getDate() - 6); else if (r === '1m') f.setMonth(f.getMonth() - 1); else if (r === '1y') f.setFullYear(f.getFullYear() - 1);
+  $('#fFrom').value = iso(f); $('#fTo').value = iso(t);
+}
+$('#dateChips').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; applyRange(b.dataset.d); search(); });
+['#fFrom', '#fTo'].forEach(s => $(s).addEventListener('change', () => applyRange('custom')));
+$('#btnDateGo').onclick = () => { applyRange('custom'); search(); };
+
+function renderModChips() {
+  const vis = ALL_MODS.filter(m => S.visibleMods.includes(m));
+  $('#modChips').innerHTML = `<button data-m="ALL" class="${S.mods.size ? '' : 'on'}">All</button>` + vis.map(m => `<button data-m="${m}" class="${S.mods.has(m) ? 'on' : ''}">${m}</button>`).join('')
+    + `<button data-m="MORE" data-menu title="Customise modalities pick list">▾</button>`;
+}
+$('#modChips').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return; const m = b.dataset.m;
+  if (m === 'MORE') {
+    e.stopPropagation(); if (document.querySelector('.modmore')) return closeMenus();
+    const p = document.createElement('div'); p.className = 'modmore';
+    const draw = () => p.innerHTML = '<div class="mh">Show in pick list</div>' + ALL_MODS.map(x => `<button data-v="${x}" class="${S.visibleMods.includes(x) ? 'on' : ''}">${x}</button>`).join('');
+    draw(); $('#modChips').appendChild(p);
+    p.addEventListener('click', ev => { ev.stopPropagation(); const v = ev.target.dataset.v; if (!v) return;
+      S.visibleMods = S.visibleMods.includes(v) ? S.visibleMods.filter(x => x !== v) : [...S.visibleMods, v]; LS.set('visibleMods', S.visibleMods);
+      if (!S.visibleMods.includes(v)) S.mods.delete(v); draw(); const keep = p; renderModChips(); $('#modChips').appendChild(keep); });
+    return;
+  }
+  if (m === 'ALL') S.mods.clear();
+  else if (SETTINGS.singleModality) { const had = S.mods.has(m); S.mods.clear(); if (!had) S.mods.add(m); }
+  else S.mods.has(m) ? S.mods.delete(m) : S.mods.add(m);
+  LS.set('pickedMods', [...S.mods]); renderModChips(); search();
+});
+function renderStorage() {
+  const name = DB.memory ? 'Session memory' : 'Browser (IndexedDB)';
+  $('#selStorage').innerHTML = `<option value="all">All storages</option><option value="local">${name}</option>`;
+  $('#selStorage').value = S.storage === 'local' ? 'local' : 'all';
+}
+$('#selStorage').onchange = e => { S.storage = e.target.value; LS.set('storage', S.storage); search(); };
+
+/* ---------- results table header (criteria fields + sort) ---------- */
+function renderHeader() {
+  const rep = { all: 'All', yes: 'Reported', no: 'Not reported' }[S.reported];
+  let h = `<th class="ic"><input type="checkbox" id="chkAll" title="Mark / unmark all studies on this page"></th><th class="ic"></th>
+    <th class="ic"><span class="rptdd"><span class="rico${S.reported !== 'all' ? ' has' : ''}" id="rptFilter" data-menu title="Reporting criteria: ${rep}">${hsvg(S.reported === 'yes' ? 'rptEdit' : 'rptNew')}</span></span></th>`;
+  for (const c of COLS) {
+    const s = S.sort.k === c.k ? (S.sort.dir === 1 ? 'asc' : 'desc') : '';
+    const sorter = `<span class="srt ${s}" data-sort="${c.k}" title="Ascending / Descending"><b>▲</b><b>▼</b></span>`;
+    if (c.f) {
+      const v = S.f[c.f] || '';
+      h += `<th><div class="hcell"><div class="hf${v ? ' applied' : ''}" data-f="${c.f}"><input placeholder="${c.t}" value="${esc(v)}" data-fin="${c.f}"><span class="clr" data-fclr="${c.f}" title="Clear">⊗</span><span class="lp" data-fgo="${c.f}">${hsvg('search')}</span></div>${sorter}</div></th>`;
+    } else h += `<th><div class="hcell"><span class="ht">${c.t}</span>${sorter}</div></th>`;
+  }
+  $('#thRow').innerHTML = h;
+}
+$('#thRow').addEventListener('click', e => {
+  const s = e.target.closest('[data-sort]');
+  if (s) { const k = s.dataset.sort; S.sort = { k, dir: S.sort.k === k ? -S.sort.dir : (k === 'studyDate' || k === 'added' ? -1 : 1) }; S.sel.clear(); S.page = 1; applyFilter(); return; }
+  const c = e.target.closest('[data-fclr]'); if (c) { S.f[c.dataset.fclr] = ''; search(); return; }
+  const g = e.target.closest('[data-fgo]'); if (g) { readHeaderFilters(); search(); return; }
+  if (e.target.closest('#rptFilter')) {
+    e.stopPropagation();
+    const m = popMenu($('#rptFilter'), ['all:All', 'yes:Reported', 'no:Not reported'].map(x => { const [v, t] = x.split(':'); return `<button data-rv="${v}" class="${S.reported === v ? 'on' : ''}">${hsvg(v === 'yes' ? 'rptEdit' : 'rptNew')} ${t}</button>`; }).join(''));
+    m.addEventListener('click', ev => { const b = ev.target.closest('[data-rv]'); if (!b) return; S.reported = b.dataset.rv; closeMenus(); search(); });
+  }
+});
+$('#thRow').addEventListener('keydown', e => { if (e.target.dataset.fin && e.key === 'Enter') { readHeaderFilters(); search(); } });
+$('#thRow').addEventListener('focusin', e => { const f = e.target.closest('.hf'); if (f) f.classList.add('focus'); });
+$('#thRow').addEventListener('focusout', e => { const f = e.target.closest('.hf'); if (f) f.classList.remove('focus'); });
+$('#thRow').addEventListener('change', e => { if (e.target.id === 'chkAll') { const pg = pageRows(); pg.forEach(s => e.target.checked ? S.sel.add(s.study) : S.sel.delete(s.study)); renderRows(); } });
+function readHeaderFilters() { document.querySelectorAll('[data-fin]').forEach(i => S.f[i.dataset.fin] = i.value.trim()); }
+
+/* ---------- filtering, sorting, paging ---------- */
+async function refreshStudies() { S.studies = await DB.allStudies(); applyFilter(); }
+function wildcard(q) { return new RegExp(q.trim().replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.'), 'i'); }
+function search() { S.page = 1; S.sel.clear(); applyFilter(); }
+function applyFilter() {
+  const from = $('#fFrom').value.replace(/-/g, ''), to = $('#fTo').value.replace(/-/g, ''), tests = [];
+  for (const [k, prop] of [['patientID', 'patientID'], ['patientName', 'patientName'], ['accession', 'accession'], ['description', 'description'], ['sourceAE', 'sourceAE']]) {
+    const q = S.f[k]; if (q) { const r = wildcard(q); tests.push(s => r.test(s[prop] || '')); }
+  }
+  const modSet = new Set(S.mods); (S.f.modality || '').toUpperCase().split(/[\s,\\]+/).filter(Boolean).forEach(m => modSet.add(m));
+  if (modSet.size) tests.push(s => (s.modalities || []).some(m => modSet.has(m)));
+  if (from) tests.push(s => (s.studyDate || '') >= from);
+  if (to) tests.push(s => s.studyDate && s.studyDate <= to);
+  if (S.reported !== 'all') tests.push(s => !!REPORTS[s.study] === (S.reported === 'yes'));
+  const { k, dir } = S.sort;
+  S.view = S.studies.filter(s => tests.every(t => t(s))).sort((a, b) => {
+    let x = a[k], y = b[k]; if (Array.isArray(x)) { x = x.join(); y = (y || []).join(); }
+    if (k === 'studyDate') { x = (a.studyDate || '') + (a.studyTime || ''); y = (b.studyDate || '') + (b.studyTime || ''); }
+    return (typeof x === 'number' ? x - (y || 0) : String(x || '').localeCompare(String(y || ''))) * dir;
+  });
+  const pages = Math.max(1, Math.ceil(S.view.length / S.pageSize)); if (S.page > pages) S.page = pages;
+  renderHeader(); renderRows();
+}
+function pageRows() { const a = (S.page - 1) * S.pageSize; return S.view.slice(a, a + S.pageSize); }
+const fmtDT = ms => { if (!ms) return ''; const d = new Date(ms); return `${iso(d)} ${d.toTimeString().slice(0, 8)}`; };
+function renderRows() {
+  const rows = pageRows();
+  $('#tbl tbody').innerHTML = rows.map(s => {
+    const r = REPORTS[s.study];
+    return `<tr data-u="${esc(s.study)}" class="${S.sel.has(s.study) ? 'sel' : ''}">
+    <td class="ic"><input type="checkbox" data-chk ${S.sel.has(s.study) ? 'checked' : ''}></td>
+    <td class="ic"><span class="eye" data-open title="Open study in viewer (Ctrl+click: new tab)">${hsvg('eye')}</span></td>
+    <td class="ic"><span class="rico${r ? ' has' : ''}" data-rpt title="${r ? 'Edit report' : 'Create report'}">${hsvg(r ? 'rptEdit' : 'rptNew')}</span></td>
+    <td>${esc(s.patientID)}</td><td title="${esc(s.patientName)}">${esc(s.patientName) || '<i style="color:var(--mut)">(no name)</i>'}</td>
+    <td>${esc(s.accession)}</td><td>${(s.modalities || []).map(m => `<span class="mod">${esc(m)}</span>`).join('')}</td>
+    <td title="${esc(s.description)}">${esc(s.description)}</td><td>${fmtDate(s.studyDate)} ${fmtTime(s.studyTime)}</td>
+    <td>${fmtDT(s.added)}</td><td>${esc(s.sourceAE || '')}</td></tr>`;
+  }).join('');
+  const n = S.view.length, a = n ? (S.page - 1) * S.pageSize + 1 : 0, b = Math.min(n, S.page * S.pageSize);
+  $('#resCount').textContent = `${a} to ${b} of ${n}` + (n !== S.studies.length ? ` (filtered from ${S.studies.length})` : '');
+  $('#selCount').textContent = S.sel.size ? `· ${S.sel.size} marked` : '';
+  $('#empty').classList.toggle('hidden', n > 0);
+  $('#btnDelete').disabled = !S.sel.size;
+  const ca = $('#chkAll'); if (ca) ca.checked = rows.length > 0 && rows.every(s => S.sel.has(s.study));
+  renderPager();
+}
+function renderPager() {
+  const pages = Math.max(1, Math.ceil(S.view.length / S.pageSize)), p = S.page, list = [];
+  for (let i = 1; i <= pages; i++) if (i === 1 || i === pages || Math.abs(i - p) <= 2) list.push(i); else if (list[list.length - 1] !== '…') list.push('…');
+  $('#pager').innerHTML = `<button data-pg="${p - 1}" ${p <= 1 ? 'disabled' : ''}>Previous</button>` + list.map(i => i === '…' ? '<button disabled>…</button>' : `<button data-pg="${i}" class="${i === p ? 'on' : ''}">${i}</button>`).join('') + `<button data-pg="${p + 1}" ${p >= pages ? 'disabled' : ''}>Next</button>`;
+}
+$('#pager').addEventListener('click', e => { const b = e.target.closest('[data-pg]'); if (!b || b.disabled) return; S.page = +b.dataset.pg; S.sel.clear(); renderRows(); $('.tablewrap').scrollTop = 0; });
+$('#selPageSize').value = String(S.pageSize);
+$('#selPageSize').onchange = e => { S.pageSize = +e.target.value; S.page = 1; S.sel.clear(); renderRows(); };
+$('#tbl tbody').addEventListener('click', e => {
+  const tr = e.target.closest('tr'); if (!tr) return; const u = tr.dataset.u;
+  if (e.target.closest('[data-chk]')) { S.sel.has(u) ? S.sel.delete(u) : S.sel.add(u); tr.classList.toggle('sel', S.sel.has(u)); renderRows(); return; }
+  if (e.target.closest('[data-rpt]')) { openReport(u); return; }
+  if (e.ctrlKey || e.metaKey) { window.open(location.href.split('#')[0] + '#/viewer/' + encodeURIComponent(u), '_blank'); return; }
+  openStudy(u);
+});
+$('#btnSearch').onclick = () => { readHeaderFilters(); search(); };
+$('#btnClear').onclick = () => { S.f = {}; S.mods.clear(); LS.set('pickedMods', []); S.reported = 'all'; applyRange('any'); renderModChips(); search(); };
+$('#btnDelete').onclick = async () => {
+  if (!confirm(`Delete ${S.sel.size} marked stud${S.sel.size === 1 ? 'y' : 'ies'} from local storage?`)) return;
+  for (const u of S.sel) { await DB.deleteStudy(u); delete REPORTS[u]; } LS.set('reports', REPORTS); S.sel.clear(); await refreshStudies(); updateStorage(); notify('Marked studies deleted', 'success');
+};
+$('#inFiles').onchange = e => { importFiles(e.target.files); e.target.value = ''; };
+$('#inFolder').onchange = e => { importFiles(e.target.files); e.target.value = ''; };
+$('#btnDemo').onclick = async () => { $('#btnDemo').disabled = true; try { const files = await generateDemo(progress); await importFiles(files); } finally { $('#btnDemo').disabled = false; } };
+
+/* ---------- report module (create / edit report, versions kept locally) ---------- */
+function openReport(uid) {
+  const st = S.studies.find(s => s.study === uid); if (!st) return;
+  const r = REPORTS[uid];
+  openDlg(r ? 'Edit report' : 'Create report', `<div class="kv" style="margin-bottom:12px"><b>Patient</b><span>${esc(st.patientName)} · ${esc(st.patientID)}</span><b>Study</b><span>${esc(st.description)} · ${fmtDate(st.studyDate)} ${fmtTime(st.studyTime)}</span><b>Accession</b><span>${esc(st.accession)}</span>${r ? `<b>Report time</b><span>${fmtDT(r.savedAt)} (version ${r.versions.length})</span>` : ''}</div>
+    <textarea class="ta" id="rptText" placeholder="Findings / impression…">${esc(r ? r.text : '')}</textarea>`,
+    `${r ? '<button class="btn danger" id="rptDel">Delete report</button>' : ''}<span style="flex:1"></span><button class="btn" data-close>Close</button><button class="btn primary" id="rptSave">Save</button>`, true);
+  $('#rptSave').onclick = () => {
+    const text = $('#rptText').value.trim(); if (!text) { notify('Report text is empty', 'warning'); return; }
+    const prev = REPORTS[uid]; REPORTS[uid] = { text, savedAt: Date.now(), versions: [...(prev ? prev.versions : []), { text, savedAt: Date.now() }] };
+    LS.set('reports', REPORTS); closeDlg(); renderRows(); notify('Report saved', 'success');
+  };
+  if (r) $('#rptDel').onclick = () => { if (!confirm('Delete this report?')) return; delete REPORTS[uid]; LS.set('reports', REPORTS); closeDlg(); applyFilter(); notify('Report deleted', 'success'); };
+}
+
+/* ---------- Export (ZIP of DICOM files or CSV study list) & Forward ---------- */
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function makeZip(files) {   // files: [{name, data:Uint8Array}] – stored (no compression)
+  const enc = new TextEncoder(), parts = [], cen = []; let off = 0;
+  for (const f of files) {
+    const nm = enc.encode(f.name), crc = crc32(f.data), lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint32(14, crc, true); lh.setUint32(18, f.data.length, true); lh.setUint32(22, f.data.length, true); lh.setUint16(26, nm.length, true);
+    parts.push(new Uint8Array(lh.buffer), nm, f.data);
+    const ch = new DataView(new ArrayBuffer(46)); ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint32(16, crc, true);
+    ch.setUint32(20, f.data.length, true); ch.setUint32(24, f.data.length, true); ch.setUint16(28, nm.length, true); ch.setUint32(42, off, true);
+    cen.push(new Uint8Array(ch.buffer), nm); off += 30 + nm.length + f.data.length;
+  }
+  let cl = 0; cen.forEach(p => cl += p.length);
+  const end = new DataView(new ArrayBuffer(22)); end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, cl, true); end.setUint32(16, off, true);
+  return new Blob([...parts, ...cen, new Uint8Array(end.buffer)], { type: 'application/zip' });
+}
+function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+function markedStudiesTable(list) {
+  return `<table class="ftable"><tr><th>ID</th><th>Name</th><th>Modality</th><th>Description</th><th>Date Time</th><th>Source AE</th></tr>` +
+    list.map(s => `<tr><td>${esc(s.patientID)}</td><td>${esc(s.patientName)}</td><td>${esc((s.modalities || []).join(', '))}</td><td>${esc(s.description)}</td><td>${fmtDate(s.studyDate)} ${fmtTime(s.studyTime)}</td><td>${esc(s.sourceAE || '')}</td></tr>`).join('') + '</table>';
+}
+function marked() { return S.studies.filter(s => S.sel.has(s.study)); }
+function openExport() {
+  const list = marked();
+  if (!list.length) { notify('Mark the studies you want to export using the tick boxes in the results list', 'warning'); return; }
+  openDlg('Export', markedStudiesTable(list) + `<div class="frm" style="margin-top:14px"><label>Format</label><select id="expFmt"><option value="dcm">DICOM files (ZIP archive)</option><option value="csv">Study list (CSV)</option></select>
+    <label>Report</label><select id="expRpt"><option value="yes">Include saved reports (TXT)</option><option value="no">None</option></select></div>`,
+    '<button class="btn" data-close>Close</button><button class="btn primary" id="expGo">Export</button>', true);
+  $('#expGo').onclick = async () => {
+    const fmt = $('#expFmt').value, withRpt = $('#expRpt').value === 'yes'; $('#expGo').disabled = true;
+    try {
+      if (fmt === 'csv') {
+        const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const csv = ['ID,Name,Accession,Modality,Description,Date Time,Received On,Source AE,Reported'].concat(list.map(s => [s.patientID, s.patientName, s.accession, (s.modalities || []).join(' '), s.description, `${fmtDate(s.studyDate)} ${fmtTime(s.studyTime)}`, fmtDT(s.added), s.sourceAE || '', REPORTS[s.study] ? 'Yes' : 'No'].map(q).join(','))).join('\r\n');
+        download(new Blob([csv], { type: 'text/csv' }), `PersistentVision_studies_${iso(new Date())}.csv`);
+      } else {
+        const files = []; let k = 0;
+        for (const s of list) {
+          const folder = `${(s.patientID || 'NOID').replace(/\W+/g, '_')}_${s.studyDate || 'nodate'}_${(s.accession || 'study').replace(/\W+/g, '_')}`;
+          const ins = await DB.instancesOf(s.study);
+          ins.forEach((o, i) => { files.push({ name: `${folder}/IM${String(i + 1).padStart(5, '0')}.dcm`, data: new Uint8Array(o.buf) }); });
+          if (withRpt && REPORTS[s.study]) files.push({ name: `${folder}/REPORT.txt`, data: new TextEncoder().encode(REPORTS[s.study].text) });
+          progress(++k / list.length, `Preparing export ${k} / ${list.length}`);
+        }
+        download(makeZip(files), `PersistentVision_export_${iso(new Date())}.zip`); progress(null);
+      }
+      notify(`Export finished — ${list.length} stud${list.length === 1 ? 'y' : 'ies'}`, 'success'); closeDlg();
+    } catch (err) { progress(null); notify('Export failed: ' + err.message, 'error'); $('#expGo').disabled = false; }
+  };
+}
+function openForward() {
+  const list = marked();
+  if (!list.length) { notify('Mark the studies you want to forward using the tick boxes in the results list', 'warning'); return; }
+  openDlg('Forward', markedStudiesTable(list) + `<div class="frm" style="margin-top:14px"><label>Forward to</label><select disabled><option>No forward destinations configured</option></select></div>
+    <p class="note">Forwarding requires a configured DICOM destination (PACS / workstation). This browser-only edition stores studies locally, so no destinations are available — use Export instead.</p>`,
+    '<button class="btn" data-close>Close</button><button class="btn primary" disabled>Forward</button>', true);
+}
+$('#hExport').onclick = openExport; $('#hForward').onclick = openForward; $('#hNotif').onclick = showNotifList;
+
+/* ---------- Language, User details, System menu, Settings ---------- */
+const LANGS = { EN: 'English', LT: 'Lietuvių', DE: 'Deutsch', ES: 'Español', FR: 'Français' };
+$('#langCode').textContent = LS.get('lang', 'EN');
+$('#hLang').setAttribute('data-menu', '');
+$('#hLang').onclick = e => { e.stopPropagation();
+  const m = popMenu($('#hLang'), Object.entries(LANGS).map(([c, n]) => `<button data-lang="${c}" class="${$('#langCode').textContent === c ? 'on' : ''}">${c} · ${n}</button>`).join(''), true);
+  m.onclick = ev => { const b = ev.target.closest('[data-lang]'); if (!b) return; LS.set('lang', b.dataset.lang); $('#langCode').textContent = b.dataset.lang; closeMenus();
+    if (b.dataset.lang !== 'EN') notify(`${LANGS[b.dataset.lang]} translation is not available yet — English labels are shown`, 'info'); };
+};
+const SESSION = { login: LS.get('user', 'local.user'), since: new Date() };
+$('#hUser').setAttribute('data-menu', '');
+$('#hUser').onclick = e => { e.stopPropagation(); popMenu($('#hUser'), `<div class="mi"><b>ID:</b> ${esc(SESSION.login)}<br><b>Connected:</b> ${iso(SESSION.since)} ${SESSION.since.toTimeString().slice(0, 8)}<br><b>Storage:</b> ${DB.memory ? 'Session memory' : 'Browser (IndexedDB)'}</div>`, true); };
+$('#hSys').setAttribute('data-menu', '');
+$('#hSys').onclick = e => { e.stopPropagation();
+  const m = popMenu($('#hSys'), '<button data-sys="workflow">Peeyush assignment workflow</button><button data-sys="about">About</button><button data-sys="eula">License Agreement</button><button data-sys="help">Help</button><button data-sys="settings">Settings</button><button data-sys="logoff">Log Off</button>', true);
+  m.onclick = ev => { const b = ev.target.closest('[data-sys]'); if (!b) return; closeMenus(); sysAction(b.dataset.sys); };
+};
+function sysAction(a) {
+  if (a === 'workflow') openAssignmentWorkflow();
+  else if (a === 'about') openDlg('About', `<div class="kv"><b>Product</b><span>PersistentVision — Web DICOM Viewer</span><b>Edition</b><span>Browser-only (local IndexedDB storage)</span><b>Modules</b><span>Search, Viewer, Reports, Export, AI severity classification, DICOM AI output, API payload and Scheduling (demo)</span><b>Studies stored</b><span>${S.studies.length}</span></div><p class="note">Not a certified medical device. For demonstration and evaluation only — not for diagnostic use.</p>`);
+  else if (a === 'eula') openDlg('License Agreement', '<p>This PersistentVision build is provided for internal demonstration and evaluation. Imaging data is processed only inside this browser and is not transmitted. It must not be used for primary diagnosis.</p>');
+  else if (a === 'help') openDlg('Help — Search of studies', `<div class="kv"><b>Criteria fields</b><span>Type in ID, Name, Accession, Modality, Description or Source AE in the column headers and press <span class="kbd">Enter</span>. Wildcards * and ? are supported.</span>
+    <b>Study date</b><span>Pick 1d / 3d / 1w / 1m / 1y / Any, or enter From / To dates and click the search icon.</span><b>Modality</b><span>Pick one or more modalities; use ▾ to customise the pick list (saved in this browser).</span>
+    <b>Reported</b><span>Use the report icon in the header to show All, Reported or Not reported studies.</span><b>Sort &amp; pages</b><span>Click ▲▼ on any column; navigate with Previous / page numbers / Next.</span>
+    <b>Open</b><span>Click a study to open it in the viewer; <span class="kbd">Ctrl</span>+click opens it in a new tab.</span><b>Export / Forward</b><span>Mark studies with the tick boxes, then use Export or Forward at the top right.</span>
+    <b>AI Cases</b><span>Use the AI Cases dashboard to locate and prioritise AI-processed studies, create DICOM output, copy the API payload and schedule follow-ups. Open a study to review its detailed AI interpretation in the viewer's AI Insights panel.</span><b>Assignment workflow</b><span>Use the Workflow button to view Peeyush's end-to-end responsibilities and six concrete deliverables.</span></div>`, '', true);
+  else if (a === 'settings') openSettings();
+  else if (a === 'logoff') { if (!confirm('Log off from PersistentVision?')) return;
+    const d = document.createElement('div'); d.id = 'loggedOff';
+    d.innerHTML = `<div class="brand" style="font-size:22px"><span>Persistent<b style="color:var(--acc)">Vision</b></span></div><div style="color:var(--mut)">You have been logged off.</div><input id="loUser" placeholder="Username" value="${esc(SESSION.login)}" style="background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:8px 10px;width:240px"><button class="btn primary" id="loIn" style="width:240px">Log in</button>`;
+    document.body.appendChild(d); $('#loIn').onclick = () => { SESSION.login = $('#loUser').value.trim() || 'local.user'; LS.set('user', SESSION.login); SESSION.since = new Date(); d.remove(); notify('Logged in as ' + SESSION.login, 'success'); }; }
+}
+function openSettings() {
+  openDlg('Settings — Search window', `<div class="frm">
+    <label>Day filter (default)</label><select id="stDay">${['any', '1d', '3d', '1w', '1m', '1y'].map(v => `<option ${SETTINGS.dayFilter === v ? 'selected' : ''}>${v}</option>`).join('')}</select>
+    <label>Default modalities</label><div id="stMods" class="grp" style="display:flex;flex-wrap:wrap;gap:4px">${ALL_MODS.map(m => `<button class="btn${SETTINGS.defaultMods.includes(m) ? ' primary' : ''}" data-sm="${m}" style="height:24px;padding:0 7px">${m}</button>`).join('')}</div>
+    <label>Single modality support</label><select id="stSingle"><option value="0">Disabled</option><option value="1" ${SETTINGS.singleModality ? 'selected' : ''}>Enabled</option></select>
+    <label>Study paging</label><select id="stPage">${[10, 20, 30, 40, 50, 100].map(v => `<option ${SETTINGS.pageSize === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+    <p class="note">Settings are saved in this browser. Default modalities apply until the pick list is customised with ▾.</p>`,
+    '<button class="btn" data-close>Cancel</button><button class="btn primary" id="stSave">Save settings</button>');
+  const dm = new Set(SETTINGS.defaultMods);
+  $('#stMods').onclick = e => { const b = e.target.closest('[data-sm]'); if (!b) return; dm.has(b.dataset.sm) ? dm.delete(b.dataset.sm) : dm.add(b.dataset.sm); b.classList.toggle('primary'); };
+  $('#stSave').onclick = () => {
+    Object.assign(SETTINGS, { dayFilter: $('#stDay').value, defaultMods: [...dm], singleModality: $('#stSingle').value === '1', pageSize: +$('#stPage').value });
+    LS.set('settings', SETTINGS); if (!localStorage.getItem('pv.visibleMods')) S.visibleMods = SETTINGS.defaultMods;
+    S.pageSize = SETTINGS.pageSize; $('#selPageSize').value = String(S.pageSize); if (SETTINGS.singleModality && S.mods.size > 1) S.mods = new Set([[...S.mods][0]]);
+    renderModChips(); search(); closeDlg(); notify('Settings saved', 'success');
+  };
+}
+renderModChips(); applyRange(S.range);
+
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { dragDepth++; $('#dropOverlay').classList.remove('hidden'); } });
+window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $('#dropOverlay').classList.add('hidden'); });
+window.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+window.addEventListener('drop', async e => { if (![...e.dataTransfer.types].includes('Files')) return; e.preventDefault(); dragDepth = 0; $('#dropOverlay').classList.add('hidden'); const files = await filesFromDrop(e.dataTransfer); await importFiles(files); });
+
+function openStudy(uid) { location.hash = '#/viewer/' + encodeURIComponent(uid); }
+
+/* ======================= VIEWER ======================= */
+function fillImageData(o, fr, wc, ww, inv) {
+  if (fr.color) { o.set(fr.rgba); if (inv) for (let i = 0; i < o.length; i += 4) { o[i] = 255 - o[i]; o[i + 1] = 255 - o[i + 1]; o[i + 2] = 255 - o[i + 2]; } return; }
+  const d = fr.gray, lo = wc - 0.5 - (ww - 1) / 2, sc = 255 / Math.max(1e-6, ww - 1);
+  for (let i = 0, j = 0; i < d.length; i++, j += 4) { let v = (d[i] - lo) * sc; if (inv) v = 255 - v; o[j] = o[j + 1] = o[j + 2] = v; o[j + 3] = 255; }
+}
+function defaultWL(info, fr) { if (fr.color) return [128, 256]; if (info.ww > 0 && isFinite(info.wc)) return [info.wc, info.ww]; return [(fr.max + fr.min) / 2, Math.max(1, fr.max - fr.min)]; }
+
+class Viewport {
+  constructor(host) {
+    this.el = document.createElement('div'); this.el.className = 'vp';
+    this.cv = document.createElement('canvas'); this.el.appendChild(this.cv);
+    this.ov = {}; for (const k of ['tl', 'tr', 'bl', 'br']) { const d = document.createElement('div'); d.className = 'ov ' + k; this.el.appendChild(d); this.ov[k] = d; }
+    this.msg = document.createElement('div'); this.msg.className = 'vmsg'; this.el.appendChild(this.msg);
+    host.appendChild(this.el);
+    this.ctx = this.cv.getContext('2d'); this.off = document.createElement('canvas'); this.offCtx = this.off.getContext('2d');
+    this.series = null; this.idx = 0; this.ann = new Map(); this.st = null; this.frame = null; this.tok = 0; this.renderKey = '';
+    this.bind();
+  }
+  setSeries(s, idx) { this.series = s; this.idx = idx ?? 0; this.st = null; this.frame = null; this.pendingAngle = null; this.load(); V.renderThumbState(); }
+  async load() {
+    if (!this.series) { this.draw(); return; }
+    const ent = this.series.entries[this.idx], tok = ++this.tok;
+    try {
+      const fr = await V.getFrame(ent); if (tok !== this.tok) return;
+      this.frame = fr; this.ent = ent; if (!this.st) this.resetState(); this.msg.textContent = '';
+    } catch (e) { if (tok !== this.tok) return; this.frame = null; this.ent = ent; this.msg.textContent = '⚠ ' + e.message; }
+    this.draw();
+  }
+  resetState() { const [wc, ww] = defaultWL(this.ent.info, this.frame); this.st = { wc, ww, zoom: 1, px: 0, py: 0, rot: 0, fh: false, fv: false, inv: this.ent.info.photo === 'MONOCHROME1' }; this.renderKey = ''; }
+  anns() { const k = this.ent.key; if (!this.ann.has(k)) this.ann.set(k, []); return this.ann.get(k); }
+  scroll(delta, wrap) {
+    if (!this.series) return; const n = this.series.entries.length; let i = this.idx + delta;
+    if (wrap) i = (i + n) % n; else i = Math.max(0, Math.min(n - 1, i));
+    if (i !== this.idx) { this.idx = i; this.pendingAngle = null; this.load(); }
+  }
+  draw() {
+    const cv = this.cv, dpr = window.devicePixelRatio || 1, r = this.el.getBoundingClientRect();
+    const W = Math.max(1, Math.round(r.width * dpr)), H = Math.max(1, Math.round(r.height * dpr));
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const ctx = this.ctx; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    if (!this.frame) { this.M = null; this.updateOverlay(); return; }
+    const fr = this.frame, st = this.st;
+    const key = this.ent.key + '|' + st.wc + '|' + st.ww + '|' + st.inv;
+    if (key !== this.renderKey) {
+      if (this.off.width !== fr.w || this.off.height !== fr.h) { this.off.width = fr.w; this.off.height = fr.h; this.idata = null; }
+      if (!this.idata) this.idata = this.offCtx.createImageData(fr.w, fr.h);
+      fillImageData(this.idata.data, fr, st.wc, st.ww, st.inv); this.offCtx.putImageData(this.idata, 0, 0); this.renderKey = key;
+    }
+    const sp = this.ent.info.spacing, asp = sp ? sp[0] / sp[1] : 1;
+    const iw = fr.w, ih = fr.h * asp, odd = st.rot % 2 === 1;
+    const fit = Math.min(W / (odd ? ih : iw), H / (odd ? iw : ih)), s = fit * st.zoom;
+    ctx.translate(W / 2 + st.px * dpr, H / 2 + st.py * dpr); ctx.rotate(st.rot * Math.PI / 2);
+    ctx.scale(s * (st.fh ? -1 : 1), s * asp * (st.fv ? -1 : 1)); ctx.translate(-fr.w / 2, -fr.h / 2);
+    ctx.imageSmoothingEnabled = s < 3; ctx.drawImage(this.off, 0, 0);
+    this.M = ctx.getTransform(); this.Mi = this.M.inverse(); this.scale = s;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.drawAnn(ctx, dpr);
+    this.updateOverlay();
+  }
+  toScreen(p) { const q = this.M.transformPoint(new DOMPoint(p.x, p.y)); return { x: q.x, y: q.y }; }
+  imgPt(e) { const r = this.cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1; const q = this.Mi.transformPoint(new DOMPoint((e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr)); return { x: q.x, y: q.y }; }
+  mm(p, q) { const sp = this.ent.info.spacing; const dx = q.x - p.x, dy = q.y - p.y; return sp ? Math.hypot(dx * sp[1], dy * sp[0]) : Math.hypot(dx, dy); }
+  drawAnn(ctx, dpr) {
+    const list = this.ann.get(this.ent.key); if (!list) return;
+    const unit = this.ent.info.spacing ? 'mm' : 'px';
+    ctx.lineWidth = 1.6 * dpr; ctx.font = `${12 * dpr}px Segoe UI, Arial`; ctx.textBaseline = 'top';
+    for (const a of list) {
+      const P = a.pts.map(p => this.toScreen(p)); const col = a === this.pendingAngle ? '#7fdcff' : '#ffd400';
+      ctx.strokeStyle = col; ctx.fillStyle = col; ctx.beginPath(); let lines = [];
+      if (a.type === 'length') { ctx.moveTo(P[0].x, P[0].y); ctx.lineTo(P[1].x, P[1].y); lines = [`${this.mm(a.pts[0], a.pts[1]).toFixed(1)} ${unit}`]; }
+      else if (a.type === 'angle') {
+        ctx.moveTo(P[0].x, P[0].y); ctx.lineTo(P[1].x, P[1].y); if (P[2]) ctx.lineTo(P[2].x, P[2].y);
+        if (a.pts[2]) { const sp = this.ent.info.spacing || [1, 1]; const v = (p, q) => [(q.x - p.x) * sp[1], (q.y - p.y) * sp[0]];
+          const u = v(a.pts[1], a.pts[0]), w = v(a.pts[1], a.pts[2]); const ang = Math.acos(Math.max(-1, Math.min(1, (u[0] * w[0] + u[1] * w[1]) / (Math.hypot(...u) * Math.hypot(...w) || 1)))) * 180 / Math.PI;
+          lines = [`${ang.toFixed(1)}°`]; }
+      } else if (a.type === 'rect') {
+        const c = [a.pts[0], { x: a.pts[1].x, y: a.pts[0].y }, a.pts[1], { x: a.pts[0].x, y: a.pts[1].y }].map(p => this.toScreen(p));
+        ctx.moveTo(c[0].x, c[0].y); c.slice(1).forEach(p => ctx.lineTo(p.x, p.y)); ctx.closePath(); lines = this.roiStats(a);
+      }
+      ctx.stroke(); P.forEach(p => { ctx.beginPath(); ctx.arc(p.x, p.y, 3 * dpr, 0, 7); ctx.fill(); });
+      if (lines.length) {
+        const anchor = a.type === 'angle' ? P[1] : P.reduce((m, p) => p.x > m.x ? p : m, P[0]);
+        const lh = 15 * dpr, wmax = Math.max(...lines.map(l => ctx.measureText(l).width));
+        let x = anchor.x + 8 * dpr, y = anchor.y - 6 * dpr; if (x + wmax + 8 * dpr > this.cv.width) x = anchor.x - wmax - 14 * dpr;
+        ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(x - 3 * dpr, y - 2 * dpr, wmax + 6 * dpr, lines.length * lh + 3 * dpr);
+        ctx.fillStyle = col; lines.forEach((l, i) => ctx.fillText(l, x, y + i * lh));
+      }
+    }
+  }
+  roiStats(a) {
+    const fr = this.frame; if (fr.color) return [];
+    const x0 = Math.max(0, Math.round(Math.min(a.pts[0].x, a.pts[1].x))), x1 = Math.min(fr.w, Math.round(Math.max(a.pts[0].x, a.pts[1].x)));
+    const y0 = Math.max(0, Math.round(Math.min(a.pts[0].y, a.pts[1].y))), y1 = Math.min(fr.h, Math.round(Math.max(a.pts[0].y, a.pts[1].y)));
+    let n = 0, sum = 0, sq = 0, mn = Infinity, mx = -Infinity;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const v = fr.gray[y * fr.w + x]; n++; sum += v; sq += v * v; if (v < mn) mn = v; if (v > mx) mx = v; }
+    if (!n) return [];
+    const mean = sum / n, sd = Math.sqrt(Math.max(0, sq / n - mean * mean)), sp = this.ent.info.spacing;
+    const area = sp ? `${(n * sp[0] * sp[1]).toFixed(1)} mm²` : `${n} px²`, u = this.ent.meta.modality === 'CT' ? ' HU' : '';
+    return [`Mean ${mean.toFixed(1)}${u}  SD ${sd.toFixed(1)}`, `Min ${mn.toFixed(0)}  Max ${mx.toFixed(0)}`, `Area ${area}`];
+  }
+  updateOverlay() {
+    const o = this.ov; if (!this.ent) { for (const k in o) o[k].textContent = ''; return; }
+    const m = this.ent.meta, st = this.st, n = this.series.entries.length, info = this.ent.info;
+    o.tl.textContent = [m.patientName, `ID: ${m.patientID}`, [fmtDate(m.birthDate), m.sex, m.age].filter(Boolean).join('  ')].filter(Boolean).join('\n');
+    o.tr.textContent = [m.institution, `${fmtDate(m.studyDate)} ${fmtTime(m.studyTime)}`, m.description, m.modality].filter(Boolean).join('\n');
+    let hv = '';
+    if (this.hover && this.frame) { const x = Math.floor(this.hover.x), y = Math.floor(this.hover.y), fr = this.frame;
+      if (x >= 0 && y >= 0 && x < fr.w && y < fr.h) hv = fr.color ? `X ${x}  Y ${y}  RGB ${fr.rgba[4 * (y * fr.w + x)]},${fr.rgba[4 * (y * fr.w + x) + 1]},${fr.rgba[4 * (y * fr.w + x) + 2]}`
+        : `X ${x}  Y ${y}  Val ${Math.round(fr.gray[y * fr.w + x] * 10) / 10}${m.modality === 'CT' ? ' HU' : ''}`; }
+    o.bl.textContent = [`Se ${m.seriesNumber}: ${m.seriesDesc || ''}`, `Im ${this.idx + 1} / ${n}` + (info.frames > 1 ? `  (frame ${this.ent.f + 1})` : ''),
+      isFinite(m.sliceLocation) ? `Loc ${m.sliceLocation.toFixed(1)} mm` + (isFinite(m.sliceThickness) ? `  Thk ${m.sliceThickness} mm` : '') : '', hv].filter(Boolean).join('\n');
+    o.br.textContent = st ? [this.frame && !this.frame.color ? `W ${Math.round(st.ww)}  L ${Math.round(st.wc)}` : '', `Zoom ${(this.scale ? this.scale * 100 : 100).toFixed(0)}%`,
+      st.inv ? 'Inverted' : '', `${info.cols}×${info.rows}  ${TS_NAMES[this.ent.d.ts] || ''}`].filter(Boolean).join('\n') : '';
+  }
+  bind() {
+    const cv = this.cv;
+    cv.addEventListener('contextmenu', e => e.preventDefault());
+    cv.addEventListener('pointerdown', e => this.down(e));
+    cv.addEventListener('pointermove', e => this.move(e));
+    cv.addEventListener('pointerup', e => this.up(e)); cv.addEventListener('pointercancel', e => this.up(e));
+    cv.addEventListener('pointerleave', () => { this.hover = null; this.updateOverlay(); });
+    cv.addEventListener('wheel', e => { e.preventDefault(); V.setActive(this);
+      if (e.ctrlKey && this.st) { this.st.zoom = Math.min(40, Math.max(0.05, this.st.zoom * Math.exp(-e.deltaY * 0.0015))); this.draw(); }
+      else this.scroll(Math.sign(e.deltaY)); }, { passive: false });
+    cv.addEventListener('dblclick', () => { V.setActive(this); $('#grid').classList.toggle('max'); requestAnimationFrame(() => V.drawAll()); });
+    this.el.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('pv/series')) { e.preventDefault(); this.el.classList.add('dragover'); } });
+    this.el.addEventListener('dragleave', () => this.el.classList.remove('dragover'));
+    this.el.addEventListener('drop', e => { const i = e.dataTransfer.getData('pv/series'); this.el.classList.remove('dragover'); if (i !== '') { e.preventDefault(); e.stopPropagation(); V.setActive(this); this.setSeries(V.series[+i]); } });
+  }
+  down(e) {
+    V.setActive(this); if (!this.frame) return;
+    this.cv.setPointerCapture(e.pointerId);
+    const tool = e.button === 1 ? 'pan' : e.button === 2 ? 'zoom' : V.tool;
+    this.drag = { tool, x: e.clientX, y: e.clientY, acc: 0 };
+    const p = this.imgPt(e);
+    if (tool === 'angle' && this.pendingAngle) { this.pendingAngle.pts[2] = p; this.pendingAngle = null; this.drag = null; this.draw(); return; }
+    if (tool === 'length' || tool === 'rect' || tool === 'angle') { const a = { type: tool, pts: [p, { ...p }] }; this.anns().push(a); this.drag.ann = a; }
+  }
+  move(e) {
+    if (this.frame && this.Mi) this.hover = this.imgPt(e);
+    const d = this.drag;
+    if (!d) { if (this.pendingAngle) { this.pendingAngle.pts[2] = this.hover; this.draw(); } else this.updateOverlay(); return; }
+    const dx = e.clientX - d.x, dy = e.clientY - d.y; d.x = e.clientX; d.y = e.clientY; const st = this.st;
+    switch (d.tool) {
+      case 'wl': if (this.frame.color) return; { const k = Math.max(st.ww / 400, 0.05); st.ww = Math.max(1, st.ww + dx * k * 2); st.wc += dy * k * 2; } break;
+      case 'pan': st.px += dx; st.py += dy; break;
+      case 'zoom': st.zoom = Math.min(40, Math.max(0.05, st.zoom * Math.exp(-dy * 0.01))); break;
+      case 'scroll': d.acc += dy; while (Math.abs(d.acc) >= 6) { const s = Math.sign(d.acc); this.scroll(s); d.acc -= 6 * s; } return;
+      default: if (d.ann) d.ann.pts[d.ann.pts.length - 1] = this.imgPt(e);
+    }
+    this.draw();
+  }
+  up() {
+    const d = this.drag; this.drag = null;
+    if (d && d.ann) {
+      const a = d.ann, A = this.toScreen(a.pts[0]), B = this.toScreen(a.pts[1]);
+      if (Math.hypot(A.x - B.x, A.y - B.y) < 4) { const l = this.anns(); l.splice(l.indexOf(a), 1); }
+      else if (a.type === 'angle') { a.pts.push({ ...a.pts[1] }); this.pendingAngle = a; }
+    }
+    if (d) this.draw();
+  }
+}
+
+const V = {
+  vps: [], active: null, tool: 'wl', series: [], study: null, cache: new Map(), cine: null, rows: 1, cols: 1, aiOpenOnLoad: false,
+  async getFrame(ent) {
+    if (this.cache.has(ent.key)) { const v = this.cache.get(ent.key); this.cache.delete(ent.key); this.cache.set(ent.key, v); return v; }
+    const fr = await decodeFrame(ent.d, ent.info, ent.f); this.cache.set(ent.key, fr);
+    while (this.cache.size > 300) this.cache.delete(this.cache.keys().next().value);
+    return fr;
+  },
+  close() { this.stopCine(); this.vps.forEach(v => v.el.remove()); this.vps = []; this.active = null; this.series = []; this.study = null; this.cache.clear(); $('#seriesPanel').innerHTML = ''; $('#grid').classList.remove('max'); if (!$('#viewerAiPanel').classList.contains('hidden')) renderViewerAI(null); },
+  async open(uid) {
+    if (this.study && this.study.study === uid) { renderViewerAI(this.study); if (this.aiOpenOnLoad) { this.aiOpenOnLoad = false; setViewerAI(true); } this.drawAll(); return; }
+    this.close(); $('#grid').innerHTML = '<div class="vmsg">Loading study…</div>';
+    const st = await DB.getStudy(uid);
+    if (!st) { notify('Study not found in local storage', 'error'); location.hash = '#/search'; return; }
+    this.study = st; renderViewerAI(st);
+    if (this.aiOpenOnLoad) { this.aiOpenOnLoad = false; setViewerAI(true); }
+    const insts = await DB.instancesOf(uid); const map = new Map();
+    for (const r of insts) {
+      let d; try { d = parseDicom(r.buf); } catch (e) { continue; }
+      const info = imageInfo(d), m = extractMeta(d);
+      let s = map.get(m.series); if (!s) { s = { uid: m.series, number: m.seriesNumber, desc: m.seriesDesc, modality: m.modality, entries: [] }; map.set(m.series, s); }
+      for (let f = 0; f < info.frames; f++) s.entries.push({ key: m.sop + '#' + f, d, info, f, meta: m });
+    }
+    const num = x => isFinite(x) ? x : 0;
+    for (const s of map.values()) s.entries.sort((a, b) => (num(a.meta.instanceNumber) - num(b.meta.instanceNumber)) || (num(a.meta.z) - num(b.meta.z)) || (a.f - b.f));
+    this.series = [...map.values()].sort((a, b) => a.number - b.number);
+    $('#grid').innerHTML = '';
+    $('#studyTitle').innerHTML = `<b>${esc(st.patientName)}</b> · ${esc(st.patientID)} · ${esc(st.description)} · ${fmtDate(st.studyDate)}`;
+    this.renderSeriesPanel();
+    const [r, c] = $('#selLayout').value.split('x').map(Number);
+    this.setLayout(this.series.length > 1 ? r : 1, this.series.length > 1 ? c : 1);
+    if (this.series.length <= 1) $('#selLayout').value = '1x1';
+  },
+  renderSeriesPanel() {
+    const p = $('#seriesPanel'); p.innerHTML = '';
+    this.series.forEach((s, i) => {
+      const t = document.createElement('div'); t.className = 'thumb'; t.draggable = true; t.dataset.i = i;
+      t.innerHTML = `<canvas width="128" height="128"></canvas><div class="t1" title="${esc(s.desc)}">S${s.number} · ${esc(s.modality)} ${esc(s.desc)}</div><div class="t2">${s.entries.length} image${s.entries.length > 1 ? 's' : ''}</div>`;
+      t.onclick = () => this.active && this.active.setSeries(s);
+      t.ondragstart = e => e.dataTransfer.setData('pv/series', String(i));
+      p.appendChild(t);
+      const ent = s.entries[Math.floor(s.entries.length / 2)];
+      this.getFrame(ent).then(fr => {
+        const [wc, ww] = defaultWL(ent.info, fr); const c = document.createElement('canvas'); c.width = fr.w; c.height = fr.h;
+        const x = c.getContext('2d'), id = x.createImageData(fr.w, fr.h); fillImageData(id.data, fr, wc, ww, ent.info.photo === 'MONOCHROME1'); x.putImageData(id, 0, 0);
+        const tc = t.querySelector('canvas'), tx = tc.getContext('2d'), k = Math.min(128 / fr.w, 128 / fr.h);
+        tx.fillStyle = '#000'; tx.fillRect(0, 0, 128, 128); tx.drawImage(c, (128 - fr.w * k) / 2, (128 - fr.h * k) / 2, fr.w * k, fr.h * k);
+      }).catch(() => { const tx = t.querySelector('canvas').getContext('2d'); tx.fillStyle = '#888'; tx.font = '12px sans-serif'; tx.fillText('Preview n/a', 28, 66); });
+    });
+  },
+  renderThumbState() { const on = new Set(this.active && this.active.series ? [this.active.series] : []); document.querySelectorAll('.thumb').forEach(t => t.classList.toggle('on', on.has(this.series[+t.dataset.i]))); },
+  setLayout(r, c) {
+    this.rows = r; this.cols = c; const n = r * c, g = $('#grid');
+    g.classList.remove('max'); g.style.gridTemplateColumns = `repeat(${c},1fr)`; g.style.gridTemplateRows = `repeat(${r},1fr)`;
+    while (this.vps.length > n) { const v = this.vps.pop(); v.el.remove(); }
+    while (this.vps.length < n) { const v = new Viewport(g); this.vps.push(v); const s = this.series[(this.vps.length - 1) % Math.max(1, this.series.length)]; if (s) v.setSeries(s); }
+    if (!this.vps.includes(this.active)) this.setActive(this.vps[0]);
+    requestAnimationFrame(() => this.drawAll());
+  },
+  setActive(vp) { if (this.active === vp) return; this.vps.forEach(v => v.el.classList.toggle('active', v === vp)); this.active = vp; this.renderThumbState(); },
+  drawAll() { this.vps.forEach(v => v.draw()); },
+  setTool(t) { this.tool = t; document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t)); this.vps.forEach(v => { if (v.pendingAngle) { const l = v.anns(); l.splice(l.indexOf(v.pendingAngle), 1); v.pendingAngle = null; v.draw(); } }); },
+  stopCine() { if (this.cine) { clearInterval(this.cine); this.cine = null; } setIcon($('#btnCine'), 'play'); $('#btnCine').classList.remove('on'); },
+  toggleCine() { if (this.cine) return this.stopCine(); const fps = +$('#selFps').value; this.cine = setInterval(() => this.active && this.active.scroll(1, true), 1000 / fps); setIcon($('#btnCine'), 'pause'); $('#btnCine').classList.add('on'); },
+  action(a) {
+    const vp = this.active, st = vp && vp.st;
+    switch (a) {
+      case 'back': location.hash = '#/search'; return;
+      case 'cine': this.toggleCine(); return;
+      case 'full': document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); return;
+      case 'help': return showHelp();
+      case 'ai': return toggleViewerAI();
+    }
+    if (!vp || !vp.ent) return;
+    switch (a) {
+      case 'invert': if (st) st.inv = !st.inv; break;
+      case 'rotate': if (st) st.rot = (st.rot + 1) % 4; break;
+      case 'flipH': if (st) st.fh = !st.fh; break;
+      case 'flipV': if (st) st.fv = !st.fv; break;
+      case 'reset': if (vp.frame) vp.resetState(); break;
+      case 'clearAnn': vp.ann.clear(); vp.pendingAngle = null; break;
+      case 'tags': return showTags(vp.ent);
+      case 'snap': { const l = document.createElement('a'); l.download = `PersistentVision_${(vp.ent.meta.patientID || 'image').replace(/\W+/g, '_')}_S${vp.ent.meta.seriesNumber}_I${vp.idx + 1}.png`; l.href = vp.cv.toDataURL('image/png'); l.click(); return; }
+    }
+    vp.draw();
+  }
+};
+document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => V.setTool(b.dataset.tool));
+document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => V.action(b.dataset.act));
+$('#selLayout').onchange = e => { const [r, c] = e.target.value.split('x').map(Number); V.setLayout(r, c); };
+$('#selFps').onchange = () => { if (V.cine) { V.stopCine(); V.toggleCine(); } };
+$('#selPreset').onchange = e => {
+  const v = e.target.value, vp = V.active; e.target.value = ''; if (!vp || !vp.frame || vp.frame.color) return;
+  if (v === 'default') [vp.st.wc, vp.st.ww] = defaultWL(vp.ent.info, vp.frame);
+  else if (v === 'auto') { vp.st.wc = (vp.frame.max + vp.frame.min) / 2; vp.st.ww = Math.max(1, vp.frame.max - vp.frame.min); }
+  else if (v) [vp.st.wc, vp.st.ww] = v.split(',').map(Number);
+  vp.draw();
+};
+new ResizeObserver(() => V.drawAll()).observe($('#grid'));
+document.addEventListener('keydown', e => {
+  if (!$('#dlg').classList.contains('hidden')) { if (e.key === 'Escape') closeDlg(); return; }
+  if (AI.open) { if (e.key === 'Escape' && !['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) closeAI(); return; }
+  if (e.key === 'Escape') closeMenus();
+  if ($('#pageViewer').classList.contains('hidden') || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') { if (e.key === 'Escape') closeModal(); return; }
+  if (!$('#modal').classList.contains('hidden')) { if (e.key === 'Escape') closeModal(); return; }
+  if (e.key === 'Escape' && !$('#viewerAiPanel').classList.contains('hidden')) { setViewerAI(false); return; }
+  const vp = V.active; const k = e.key.toLowerCase();
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (k.length === 1 || ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) e.preventDefault();
+  const tools = { w: 'wl', p: 'pan', z: 'zoom', s: 'scroll', l: 'length', a: 'angle', r: 'rect' };
+  if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'PageDown') { vp && vp.scroll(e.key === 'PageDown' ? 10 : 1); e.preventDefault(); }
+  else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'PageUp') { vp && vp.scroll(e.key === 'PageUp' ? -10 : -1); e.preventDefault(); }
+  else if (e.key === 'Home') vp && vp.scroll(-1e6); else if (e.key === 'End') vp && vp.scroll(1e6);
+  else if (e.key === ' ') { V.toggleCine(); e.preventDefault(); }
+  else if (e.key === 'Escape') V.action('reset');
+  else if (k === 'i') V.action('invert'); else if (k === '.') V.action('rotate'); else if (k === 't') V.action('tags'); else if (k === 'f') V.action('full');
+  else if (k === 'delete') V.action('clearAnn');
+  else if (k === 'c') V.action('ai');
+  else if (tools[k] && !e.ctrlKey && !e.metaKey) V.setTool(tools[k]);
+});
+
+/* ---------- tag browser & help ---------- */
+function fmtVal(d, tag, e) {
+  if (tag === 0x7FE00010) return `<pixel data, ${e.len} bytes${e.frags ? `, ${e.frags.length} fragments` : ''}>`;
+  if (e.vr === 'SQ') return '<sequence>'; if (!e.len) return '';
+  const dv = d.dv, L = d.little, vals = [], cap = 24;
+  const num = (sz, fn) => { for (let i = 0; i + sz <= e.len && vals.length < cap; i += sz) vals.push(fn(e.off + i)); return vals.join('\\') + (e.len / sz > cap ? ' …' : ''); };
+  switch (e.vr) {
+    case 'US': return num(2, o => dv.getUint16(o, L)); case 'SS': return num(2, o => dv.getInt16(o, L));
+    case 'UL': return num(4, o => dv.getUint32(o, L)); case 'SL': return num(4, o => dv.getInt32(o, L));
+    case 'FL': return num(4, o => +dv.getFloat32(o, L).toPrecision(7)); case 'FD': return num(8, o => dv.getFloat64(o, L));
+    case 'AT': return num(4, o => '(' + dv.getUint16(o, L).toString(16).padStart(4, '0') + ',' + dv.getUint16(o + 2, L).toString(16).padStart(4, '0') + ')');
+    case 'OB': case 'OW': case 'OF': case 'OD': case 'UN': {
+      const b = new Uint8Array(d.buf, e.off, e.len);
+      if (e.len <= 128 && [...b].every(c => c === 0 || (c >= 32 && c < 127) || c === 92)) return getStr(d, tag);
+      return `<binary, ${e.len} bytes>`;
+    }
+  }
+  const s = getStr(d, tag); return s.length > 300 ? s.slice(0, 300) + ' …' : s;
+}
+function showTags(ent) {
+  const d = ent.d, keys = Object.keys(d.ds).map(Number).sort((a, b) => a - b);
+  const rows = keys.map(t => { const e = d.ds[t], h = t.toString(16).toUpperCase().padStart(8, '0');
+    return [`(${h.slice(0, 4)},${h.slice(4)})`, e.vr, DICT[t] ? DICT[t][1] : ((t >>> 16) % 2 ? 'Private tag' : ''), fmtVal(d, t, e)]; });
+  $('#mTitle').textContent = `DICOM tags — Series ${ent.meta.seriesNumber}, image ${ent.meta.instanceNumber || ''}  (${TS_NAMES[d.ts] || d.ts})`;
+  const render = q => { q = q.toLowerCase(); $('#mBody').innerHTML = '<table>' + rows.filter(r => !q || r.join(' ').toLowerCase().includes(q)).map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('') + '</table>'; };
+  $('#mFilter').value = ''; $('#mFilter').oninput = e => render(e.target.value); render(''); $('#mFilter').style.display = '';
+  $('#modal').classList.remove('hidden'); $('#mFilter').focus();
+}
+function showHelp() {
+  $('#mTitle').textContent = 'PersistentVision — mouse & keyboard'; $('#mFilter').style.display = 'none';
+  const r = [['Left drag', 'Active tool (Window/Level, Pan, Zoom, Scroll, Length, Angle, ROI)'], ['Middle drag', 'Pan'], ['Right drag', 'Zoom'], ['Mouse wheel', 'Scroll through images'],
+    ['Ctrl + wheel', 'Zoom'], ['Double-click', 'Maximise / restore viewport'], ['Drag a series thumbnail', 'Load series into a viewport'], ['↑ ↓ / PgUp PgDn / Home End', 'Navigate stack'],
+    ['W P Z S', 'Window/Level, Pan, Zoom, Scroll tools'], ['L A R', 'Length, Angle, Rectangle ROI'], ['I / . / Esc', 'Invert, Rotate 90°, Reset'], ['Space', 'Cine play / pause'], ['T / F / Del', 'DICOM tags, Full screen, Clear measurements'], ['C', 'Open / collapse AI Insights for the current study'],
+    ['Angle tool', 'Drag the first arm, release, then click to place the second arm']];
+  $('#mBody').innerHTML = '<table style="font-family:Segoe UI,Arial;font-size:13px">' + r.map(x => `<tr><td><span class="kbd">${esc(x[0])}</span></td><td style="color:var(--txt)">${esc(x[1])}</td></tr>`).join('') + '</table>';
+  $('#modal').classList.remove('hidden');
+}
+function closeModal() { $('#modal').classList.add('hidden'); }
+$('#mClose').onclick = closeModal; $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+
+/* ======================= AI CASE WORKLIST & SCHEDULING ======================= */
+/* Launched from the header "AI Cases" button. The viewer toolbar AI button now controls the in-viewer insights panel. One AI case per stored study:
+   case ID, patient & study columns, simulated AI finding / confidence / priority, status and scheduled slot.
+   Flow: 1 Case worklist → 2 Scheduling (calendar + time slots) → 3 Confirmation. Data is kept in localStorage. */
+const AI = { open: false, step: 'cases', cases: [], selId: null, q: '', fStatus: 'all', fSeverity: 'all', sort: { k: 'severity', dir: 1 },
+  month: null, day: null, slot: null, focusStudy: null, lastBooking: null };
+const AI_IDS = LS.get('aiCaseIds', {}), AI_BOOK = LS.get('aiBookings', []);
+const CASE_SEV_RANK = { Critical: 0, High: 1, Moderate: 2, Medium: 2, Low: 3 };
+const SEVERITY_PRIORITY = { Critical: 'STAT', High: 'Urgent', Moderate: 'Urgent', Medium: 'Urgent', Low: 'Routine' };
+const PROCS = ['Radiologist review', 'Follow-up CT', 'Follow-up MRI', 'Contrast-enhanced CT', 'Multidisciplinary tumour board', 'Patient consultation'];
+const RESOURCES = ['CT Room 1', 'CT Room 2', 'MR Suite A', 'Reading Room 3', 'Consult Room 1'];
+const SLOT_TIMES = []; for (let h = 8; h < 18; h++) for (const m of ['00', '30']) SLOT_TIMES.push(`${String(h).padStart(2, '0')}:${m}`);
+function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+function simulateFinding(st) {
+  const d = (st.description || '').toUpperCase(), mods = (st.modalities || []).join(), h = hashStr(st.study || '');
+  let opts;
+  if (/HEAD|BRAIN/.test(d) && /CT/.test(mods)) opts = [
+    { summary: 'Possible intracranial hyperdensity', recommendation: 'Immediate radiologist review and correlation with the full CT series.', severity: 'Critical', reason: 'Potential acute intracranial blood product requires time-sensitive review.' },
+    { summary: 'Midline structures preserved; no acute finding detected', recommendation: 'Routine radiologist review; correlate with clinical history.', severity: 'Low', reason: 'No simulated acute abnormality or mass effect identified.' }
+  ];
+  else if (/BRAIN/.test(d) || /MR/.test(mods)) opts = [
+    { summary: 'White-matter hyperintensities identified', recommendation: 'Radiologist review and follow-up MRI protocol if clinically indicated.', severity: 'Moderate', reason: 'Finding may require non-emergent characterisation and clinical correlation.' },
+    { summary: 'No acute abnormality detected', recommendation: 'Routine radiologist review.', severity: 'Low', reason: 'No simulated acute imaging feature identified.' }
+  ];
+  else if (/ABD|PELV|LIVER/.test(d)) opts = [
+    { summary: 'Hepatic lesion approximately 14 mm', recommendation: 'Characterise with contrast-enhanced liver imaging or prior-study comparison.', severity: 'High', reason: 'Indeterminate focal lesion requires timely diagnostic follow-up.' },
+    { summary: 'Renal cyst with benign simulated features', recommendation: 'Routine radiologist review; no urgent action suggested.', severity: 'Low', reason: 'Simulated morphology is compatible with a simple cyst.' }
+  ];
+  else if (/CHEST|LUNG|THOR/.test(d)) opts = [
+    { summary: 'Pulmonary nodule approximately 6 mm', recommendation: 'Apply the approved follow-up pathway after risk-factor review.', severity: 'Moderate', reason: 'Small pulmonary nodule may need interval surveillance.' },
+    { summary: 'No pulmonary nodule detected', recommendation: 'Routine radiologist review.', severity: 'Low', reason: 'No simulated focal pulmonary nodule identified.' }
+  ];
+  else opts = [
+    { summary: 'Finding requires radiologist review', recommendation: 'Review the complete study and clinical context.', severity: 'High', reason: 'The simulated classifier cannot safely resolve the finding.' },
+    { summary: 'No acute abnormality detected', recommendation: 'Routine radiologist review.', severity: 'Low', reason: 'No simulated acute finding identified.' }
+  ];
+  const result = opts[h % opts.length], confidence = 72 + (h % 26);
+  return { ...result, finding: result.summary, priority: SEVERITY_PRIORITY[result.severity], confidence };
+}
+function caseIdFor(uid) {
+  if (!AI_IDS[uid]) { const seq = LS.get('aiCaseSeq', 0) + 1; LS.set('aiCaseSeq', seq); AI_IDS[uid] = `AI-${new Date().getFullYear()}-${String(seq).padStart(4, '0')}`; LS.set('aiCaseIds', AI_IDS); }
+  return AI_IDS[uid];
+}
+async function aiLoadCases() {
+  const studies = await DB.allStudies();
+  AI.cases = studies.map(st => {
+    const state = viewerAIState(st), sim = state.status === 'available' ? state.data : simulateFinding(st), caseId = caseIdFor(st.study), bk = AI_BOOK.find(b => b.caseId === caseId);
+    return { caseId, study: st.study, patientName: st.patientName, patientID: st.patientID, accession: st.accession, modality: (st.modalities || []).join(', '),
+      description: st.description, studyDate: st.studyDate, studyTime: st.studyTime, ...sim, status: bk ? 'Scheduled' : 'Pending scheduling', booking: bk || null };
+  });
+}
+const AI_COLS = [['caseId', 'Case ID'], ['severity', 'Severity'], ['patientName', 'Patient Name'], ['patientID', 'Patient ID'], ['accession', 'Accession #'], ['modality', 'Modality'],
+  ['description', 'Study Description'], ['studyDate', 'Study Date'], ['confidence', 'Confidence'], ['status', 'Status'], ['booking', 'Scheduled For']];
+
+/* The viewer accepts a structured result on study.aiAnalysis (or pv.aiStudyResults in localStorage).
+   Supported status values include available, processing/in_progress/running, and unavailable/not_available/failed.
+   In this browser demo, the existing deterministic AI Cases simulation is the available result fallback. */
+function viewerAIState(st) {
+  if (!st) return { status: 'unavailable' };
+  const stored = LS.get('aiStudyResults', {}), source = stored[st.study] || st.aiAnalysis || null;
+  const rawStatus = String((typeof source === 'string' ? source : source && source.status) || st.aiStatus || '').toLowerCase();
+  if (['processing', 'in_progress', 'running', 'pending'].includes(rawStatus)) return { status: 'processing' };
+  if (['unavailable', 'not_available', 'failed', 'none'].includes(rawStatus)) return { status: 'unavailable' };
+  const base = simulateFinding(st), supplied = source && typeof source === 'object' && (source.result || source.aiResult || source);
+  const data = supplied && supplied.summary ? { ...base, ...supplied } : base;
+  if (supplied && supplied.severityReason && !supplied.reason) data.reason = supplied.severityReason;
+  data.severity = ({ critical: 'Critical', high: 'High', moderate: 'Moderate', medium: 'Moderate', low: 'Low' })[String(data.severity || '').toLowerCase()] || 'Moderate';
+  data.priority = SEVERITY_PRIORITY[data.severity] || base.priority;
+  return { status: 'available', data };
+}
+function renderViewerAI(st) {
+  const label = st ? `${st.description || 'Study'} · ${fmtDate(st.studyDate)}` : 'Current study';
+  $('#viewerAiStudy').textContent = label;
+  const state = viewerAIState(st), body = $('#viewerAiContent');
+  if (state.status === 'processing') {
+    body.innerHTML = '<div class="vaistatus processing"><span class="ailogo">AI</span><b>AI analysis in progress...</b></div>';
+    return;
+  }
+  if (state.status !== 'available') {
+    body.innerHTML = '<div class="vaistatus"><span class="ailogo">AI</span><b>AI analysis is not available for this study.</b></div>';
+    return;
+  }
+  const a = state.data, sev = ['Critical', 'High', 'Moderate', 'Low'].includes(a.severity) ? a.severity : 'Moderate';
+  body.innerHTML = `<section class="vaicard"><h4>AI Summary</h4><p>${esc(a.summary)}</p></section>
+    <section class="vaicard"><h4>Severity</h4><span class="vaisev ${sev}">${esc(sev)}</span></section>
+    <section class="vaicard recommendation"><h4>Recommendation</h4><span class="vailabel">AI-generated · Clinician review required</span><p>${esc(a.recommendation)}</p></section>
+    <section class="vaicard reason"><h4>Reason</h4><p>${esc(a.reason)}</p></section>`;
+}
+function setViewerAI(open) {
+  const panel = $('#viewerAiPanel'), btn = $('[data-act="ai"]');
+  panel.classList.toggle('hidden', !open); panel.setAttribute('aria-hidden', String(!open));
+  btn.classList.toggle('on', open); btn.setAttribute('aria-expanded', String(open));
+  if (open) { renderViewerAI(V.study); panel.querySelector('.vaibody').scrollTop = 0; }
+  requestAnimationFrame(() => V.drawAll());
+}
+function toggleViewerAI() { setViewerAI($('#viewerAiPanel').classList.contains('hidden')); }
+$('#viewerAiClose').onclick = () => setViewerAI(false);
+async function openAI(fromStudy) {
+  AI.focusStudy = fromStudy || null; await aiLoadCases();
+  const fc = fromStudy && AI.cases.find(c => c.study === fromStudy); AI.selId = fc ? fc.caseId : (AI.cases.find(c => c.caseId === AI.selId) ? AI.selId : null);
+  AI.step = 'cases'; AI.open = true; $('#aiPanel').classList.remove('hidden'); renderAI();
+}
+function closeAI() { AI.open = false; $('#aiPanel').classList.add('hidden'); }
+function aiSteps() {
+  const order = ['cases', 'schedule', 'done'], cur = order.indexOf(AI.step), lbl = ['Case worklist', 'Schedule', 'Confirmed'];
+  return order.map((s, i) => `${i ? '<span class="ln"></span>' : ''}<span class="st ${i === cur ? 'on' : i < cur ? 'done' : ''}"><i>${i < cur ? '✓' : i + 1}</i>${lbl[i]}</span>`).join('');
+}
+function renderAI() {
+  $('#aiSteps').innerHTML = aiSteps();
+  if (AI.step === 'cases') renderAICases(); else if (AI.step === 'schedule') renderAISchedule(); else renderAIDone();
+}
+const fmtBk = b => b ? `${b.date} ${b.time}` : '—';
+function renderAICases() {
+  const q = AI.q.toLowerCase();
+  let list = AI.cases.filter(c => (AI.fStatus === 'all' || c.status === AI.fStatus) && (AI.fSeverity === 'all' || c.severity === AI.fSeverity)
+    && (!q || [c.caseId, c.patientName, c.patientID, c.accession, c.modality, c.description, c.summary, c.recommendation, c.reason, c.severity].join(' ').toLowerCase().includes(q)));
+  const { k, dir } = AI.sort;
+  list.sort((a, b) => { let x = a[k], y = b[k]; if (k === 'severity') { x = CASE_SEV_RANK[x]; y = CASE_SEV_RANK[y]; } if (k === 'booking') { x = fmtBk(a.booking); y = fmtBk(b.booking); }
+    return (typeof x === 'number' ? x - y : String(x || '').localeCompare(String(y || ''))) * dir || a.caseId.localeCompare(b.caseId); });
+  const cnt = s => AI.cases.filter(c => c.status === s).length, sel = AI.cases.find(c => c.caseId === AI.selId);
+  $('#aiBody').innerHTML = `<div class="aitb">
+      <input id="aiQ" placeholder="Search case, patient, study or severity…" value="${esc(AI.q)}" style="width:330px">
+      <select id="aiFS"><option value="all">All statuses</option><option ${AI.fStatus === 'Pending scheduling' ? 'selected' : ''}>Pending scheduling</option><option ${AI.fStatus === 'Scheduled' ? 'selected' : ''}>Scheduled</option></select>
+      <select id="aiFSev"><option value="all">All severities</option>${['Critical', 'High', 'Moderate', 'Low'].map(p => `<option ${AI.fSeverity === p ? 'selected' : ''}>${p}</option>`).join('')}</select>
+      <button class="btn primary" id="aiSchedBtn" ${sel ? '' : 'disabled'}>${sel && sel.booking ? 'Reschedule case' : 'Schedule case'} →</button>
+      <button class="btn" id="aiOpenStudy" ${sel ? '' : 'disabled'}>Review AI in viewer</button>
+      <button class="btn" id="aiDcm" ${sel ? '' : 'disabled'}>Create DICOM output</button>
+      <button class="btn" id="aiApi" ${sel ? '' : 'disabled'}>Copy API payload</button>
+      <div class="kpis"><div class="kpi"><b>${AI.cases.length}</b>Cases</div><div class="kpi"><b>${AI.cases.filter(c => c.severity === 'Critical').length}</b>Critical</div><div class="kpi"><b>${cnt('Pending scheduling')}</b>Pending</div><div class="kpi"><b>${cnt('Scheduled')}</b>Scheduled</div></div>
+    </div>
+    <div class="tablewrap">${AI.cases.length ? `<table id="aiTbl"><thead><tr>${AI_COLS.map(([ck, t]) => `<th data-aisort="${ck}">${t}${AI.sort.k === ck ? (AI.sort.dir === 1 ? ' ▴' : ' ▾') : ''}</th>`).join('')}<th></th></tr></thead><tbody>
+      ${list.map(c => `<tr data-cid="${c.caseId}" class="${c.caseId === AI.selId ? 'sel' : ''}"><td class="cid">${c.caseId}</td><td><span class="sev ${c.severity}">${c.severity}</span></td>
+        <td>${esc(c.patientName)}</td><td>${esc(c.patientID)}</td><td>${esc(c.accession)}</td><td><span class="mod">${esc(c.modality)}</span></td><td title="${esc(c.description)}">${esc(c.description)}</td>
+        <td>${fmtDate(c.studyDate)}</td><td><span class="cbar"><i style="width:${c.confidence}%"></i></span>${c.confidence}%</td>
+        <td><span class="sts ${c.status === 'Scheduled' ? 'Scheduled' : ''}">${c.status}</span></td><td>${fmtBk(c.booking)}</td>
+        <td><button class="btn" data-sched="${c.caseId}" style="height:24px">${c.booking ? 'Reschedule' : 'Schedule'}</button></td></tr>`).join('')
+        || `<tr><td colspan="12" style="color:var(--mut);padding:20px">No cases match the filters.</td></tr>`}</tbody></table>`
+      : `<div class="empty"><h2>No AI cases yet</h2>Cases are created for each study in local storage. Import studies or load the demo studies first.<br><br><button class="btn primary" id="aiDemo">Load demo studies</button></div>`}</div>`;
+  const aq = $('#aiQ'); aq.oninput = () => { AI.q = aq.value; const p = aq.selectionStart; renderAICases(); const n = $('#aiQ'); n.focus(); n.setSelectionRange(p, p); };
+  $('#aiFS').onchange = e => { AI.fStatus = e.target.value; renderAICases(); };
+  $('#aiFSev').onchange = e => { AI.fSeverity = e.target.value; renderAICases(); };
+  $('#aiSchedBtn').onclick = () => aiGoSchedule(AI.selId);
+  $('#aiOpenStudy').onclick = () => aiOpenStudy(AI.selId);
+  $('#aiDcm').onclick = () => aiCreateDicom(AI.selId);
+  $('#aiApi').onclick = () => aiCopyPayload(AI.selId);
+  if ($('#aiDemo')) $('#aiDemo').onclick = async () => { closeAI(); $('#btnDemo').click(); };
+  const t = $('#aiTbl'); if (!t) return;
+  t.onclick = e => {
+    const th = e.target.closest('[data-aisort]'); if (th) { const sk = th.dataset.aisort; AI.sort = { k: sk, dir: AI.sort.k === sk ? -AI.sort.dir : 1 }; renderAICases(); return; }
+    const sb = e.target.closest('[data-sched]'); if (sb) { aiGoSchedule(sb.dataset.sched); return; }
+    const tr = e.target.closest('tr[data-cid]'); if (tr) { AI.selId = tr.dataset.cid; renderAICases(); }
+  };
+  t.ondblclick = e => { const tr = e.target.closest('tr[data-cid]'); if (tr) aiOpenStudy(tr.dataset.cid); };
+  const selRow = t.querySelector('tr.sel'); if (selRow && AI.focusStudy) { selRow.scrollIntoView({ block: 'center' }); AI.focusStudy = null; }
+}
+function aiReportText(c) {
+  return `PersistentVision AI – Demonstration Result
+
+Case ID: ${c.caseId}
+Study Instance UID: ${c.study}
+Patient: ${c.patientName} (${c.patientID})
+Accession: ${c.accession}
+Study: ${c.modality} · ${c.description}
+
+SUMMARY
+${c.summary}
+
+RECOMMENDATION
+${c.recommendation}
+
+SEVERITY
+${c.severity}
+
+SEVERITY REASON
+${c.reason}
+
+CONFIDENCE
+${c.confidence}%
+
+For demonstration and evaluation only. Not for diagnostic use. Radiologist review is required.`;
+}
+function aiSaveReport(c) {
+  const text = aiReportText(c), prev = REPORTS[c.study], savedAt = Date.now();
+  REPORTS[c.study] = { text, savedAt, versions: [...(prev ? prev.versions : []), { text, savedAt }] };
+  LS.set('reports', REPORTS); renderRows();
+}
+function aiPayload(c) {
+  return { caseId: c.caseId, studyInstanceUID: c.study, patient: { id: c.patientID, name: c.patientName }, accessionNumber: c.accession,
+    input: { modality: c.modality, studyDescription: c.description, studyDate: c.studyDate, studyTime: c.studyTime },
+    aiResult: { summary: c.summary, recommendation: c.recommendation, severity: c.severity, severityReason: c.reason, confidence: c.confidence },
+    output: { dicomSopClass: 'Secondary Capture Image Storage', mimeType: 'application/dicom' },
+    disclaimer: 'Demonstration only; radiologist review required.' };
+}
+async function copyText(s) {
+  try { await navigator.clipboard.writeText(s); }
+  catch (e) { const t = document.createElement('textarea'); t.value = s; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+}
+async function aiCopyPayload(cid) {
+  const c = AI.cases.find(x => x.caseId === cid); if (!c) return;
+  await copyText(JSON.stringify(aiPayload(c), null, 2));
+  notify(`${c.caseId} API payload copied for Balavijay FastAPI handoff`, 'success');
+}
+function drawWrapped(ctx, text, x, y, maxWidth, lineHeight) {
+  const words = String(text).split(/\s+/); let line = '';
+  for (const word of words) { const test = line ? line + ' ' + word : word;
+    if (ctx.measureText(test).width > maxWidth && line) { ctx.fillText(line, x, y); y += lineHeight; line = word; } else line = test; }
+  if (line) { ctx.fillText(line, x, y); y += lineHeight; } return y;
+}
+function buildAIDicomOutput(c) {
+  const W = 1024, H = 768, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.fillStyle = '#111';
+  x.font = 'bold 34px Segoe UI, Arial'; x.fillText('PersistentVision AI Result', 48, 58);
+  x.font = '18px Segoe UI, Arial'; x.fillStyle = '#444'; x.fillText(`Case ${c.caseId} · ${c.modality} · ${c.description}`, 48, 92);
+  x.strokeStyle = '#777'; x.beginPath(); x.moveTo(48, 112); x.lineTo(W - 48, 112); x.stroke();
+  let y = 150; const section = (label, value) => { x.font = 'bold 18px Segoe UI, Arial'; x.fillStyle = '#222'; x.fillText(label, 48, y); y += 28; x.font = '22px Segoe UI, Arial'; x.fillStyle = '#111'; y = drawWrapped(x, value, 48, y, W - 96, 30) + 20; };
+  section('SUMMARY', c.summary); section('RECOMMENDATION', c.recommendation); section('SEVERITY', `${c.severity} · Confidence ${c.confidence}%`); section('SEVERITY REASON', c.reason);
+  x.font = '16px Segoe UI, Arial'; x.fillStyle = '#555'; x.fillText('Demonstration only — not for diagnostic use. Radiologist review required.', 48, H - 46);
+  const rgba = x.getImageData(0, 0, W, H).data, px = new Uint8Array(W * H); for (let i = 0, j = 0; i < rgba.length; i += 4, j++) px[j] = rgba[i];
+  const now = new Date(), da = iso(now).replace(/-/g, ''), tm = now.toTimeString().slice(0, 8).replace(/:/g, ''), sopClass = '1.2.840.10008.5.1.4.1.1.7', sop = newUID();
+  const elems = [
+    [0x00080005, 'CS', 'ISO_IR 100'], [0x00080008, 'CS', 'DERIVED\\SECONDARY\\AI'], [0x00080016, 'UI', sopClass], [0x00080018, 'UI', sop],
+    [0x00080020, 'DA', c.studyDate || da], [0x00080023, 'DA', da], [0x00080030, 'TM', c.studyTime || tm], [0x00080033, 'TM', tm], [0x00080050, 'SH', c.accession || ''],
+    [0x00080060, 'CS', 'OT'], [0x00080064, 'CS', 'WSD'], [0x00080070, 'LO', 'PersistentVision'], [0x00081030, 'LO', c.description || ''], [0x0008103E, 'LO', 'PersistentVision AI Summary'],
+    [0x00082111, 'ST', `AI summary and recommendation; severity ${c.severity}; confidence ${c.confidence}%`], [0x00100010, 'PN', c.patientName || ''], [0x00100020, 'LO', c.patientID || ''],
+    [0x0020000D, 'UI', c.study], [0x0020000E, 'UI', newUID()], [0x00200011, 'IS', '9001'], [0x00200013, 'IS', '1'], [0x00200020, 'CS', 'L'],
+    [0x00200062, 'CS', 'YES'], [0x00204000, 'LT', `${c.summary} | Recommendation: ${c.recommendation} | Severity: ${c.severity} | Reason: ${c.reason} | Confidence: ${c.confidence}%`],
+    [0x00280002, 'US', 1], [0x00280004, 'CS', 'MONOCHROME2'], [0x00280010, 'US', H], [0x00280011, 'US', W], [0x00280100, 'US', 8], [0x00280101, 'US', 8], [0x00280102, 'US', 7], [0x00280103, 'US', 0],
+    [0x00281050, 'DS', '127'], [0x00281051, 'DS', '255'], [0x20500020, 'CS', 'IDENTITY'], [0x7FE00010, 'OB', px]
+  ];
+  return dcmWrite(sopClass, sop, elems, 'PERSISTVISION');
+}
+function aiCreateDicom(cid) {
+  const c = AI.cases.find(x => x.caseId === cid); if (!c) return;
+  aiSaveReport(c); const buf = buildAIDicomOutput(c);
+  download(new Blob([buf], { type: 'application/dicom' }), `${c.caseId}_AI_Result.dcm`);
+  notify(`${c.caseId}: report saved and DICOM AI output created`, 'success');
+}
+
+function aiOpenStudy(cid) {
+  const c = AI.cases.find(x => x.caseId === cid); if (!c) return;
+  closeAI();
+  if (V.study && V.study.study === c.study && !$('#pageViewer').classList.contains('hidden')) { setViewerAI(true); return; }
+  V.aiOpenOnLoad = true; openStudy(c.study);
+}
+function aiGoSchedule(cid) {
+  const c = AI.cases.find(x => x.caseId === cid); if (!c) return;
+  AI.selId = cid; AI.step = 'schedule';
+  const base = c.booking ? new Date(c.booking.date + 'T00:00') : new Date();
+  AI.month = new Date(base.getFullYear(), base.getMonth(), 1); AI.day = c.booking ? c.booking.date : null; AI.slot = c.booking ? c.booking.time : null;
+  AI.proc = c.booking ? c.booking.procedure : (c.priority === 'Routine' ? PROCS[0] : /MRI/.test(c.finding) ? PROCS[2] : /CT/.test(c.finding) ? PROCS[1] : PROCS[0]);
+  AI.res = c.booking ? c.booking.resource : (/MRI/.test(AI.proc) ? RESOURCES[2] : /CT/.test(AI.proc) ? RESOURCES[0] : RESOURCES[3]);
+  AI.notes = c.booking ? c.booking.notes : ''; renderAI();
+}
+function dayKey(d) { return iso(d); }
+function renderAISchedule() {
+  const c = AI.cases.find(x => x.caseId === AI.selId); if (!c) { AI.step = 'cases'; return renderAI(); }
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const m = AI.month, first = new Date(m.getFullYear(), m.getMonth(), 1), lead = (first.getDay() + 6) % 7, days = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
+  let cells = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<div class="dow">${d}</div>`).join('');
+  for (let i = 0; i < lead; i++) cells += '<div class="d out"></div>';
+  for (let d = 1; d <= days; d++) {
+    const dt = new Date(m.getFullYear(), m.getMonth(), d), k = dayKey(dt), wk = dt.getDay() === 0 || dt.getDay() === 6, past = dt < today;
+    const n = AI_BOOK.filter(b => b.date === k).length;
+    cells += `<div class="d${past || wk ? ' dis' : ''}${dt.getTime() === today.getTime() ? ' today' : ''}${AI.day === k ? ' on' : ''}" ${past || wk ? '' : `data-day="${k}"`} title="${wk ? 'Weekend — closed' : past ? 'Past date' : n ? n + ' booking(s)' : 'Available'}">${d}${n ? `<span class="dot">● ${n}</span>` : ''}</div>`;
+  }
+  const taken = new Set(AI_BOOK.filter(b => b.date === AI.day && b.resource === AI.res && b.caseId !== c.caseId).map(b => b.time));
+  const nowT = new Date(), isToday = AI.day === dayKey(nowT);
+  const slots = AI.day ? SLOT_TIMES.map(t => { const past = isToday && t <= nowT.toTimeString().slice(0, 5), dis = taken.has(t) || past;
+    return `<button data-slot="${t}" class="${AI.slot === t ? 'on' : ''}" ${dis ? 'disabled' : ''} title="${taken.has(t) ? 'Booked' : past ? 'Past' : 'Available'}">${t}</button>`; }).join('') : '<p style="color:var(--mut);grid-column:1/-1">Select a date in the calendar.</p>';
+  $('#aiBody').innerHTML = `<div class="sch">
+    <div class="card"><h4>Case</h4><div class="big">${c.caseId}</div>
+      <div class="kv"><b>Severity</b><span><span class="sev ${c.severity}">${c.severity}</span></span><b>Operational priority</b><span><span class="pri ${c.priority}">${c.priority}</span></span><b>Patient</b><span>${esc(c.patientName)}</span><b>Patient ID</b><span>${esc(c.patientID)}</span>
+      <b>Accession #</b><span>${esc(c.accession)}</span><b>Study</b><span>${esc(c.modality)} · ${esc(c.description)}</span><b>Study date</b><span>${fmtDate(c.studyDate)} ${fmtTime(c.studyTime)}</span>
+      <b>Confidence</b><span>${c.confidence}%</span><b>Status</b><span><span class="sts ${c.status === 'Scheduled' ? 'Scheduled' : ''}">${c.status}</span></span></div>
+      <p class="note">Detailed AI Summary, Recommendation and Reason are reviewed with the images in the viewer's AI Insights panel.</p>
+      <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap"><button class="btn" id="aiBack">← Back to cases</button><button class="btn" id="aiOpen2">Review AI in viewer</button><button class="btn" id="aiDcm2">Create DICOM output</button><button class="btn" id="aiApi2">Copy API payload</button></div></div>
+    <div class="card cal"><h4>Select date</h4><div class="cbh"><button class="btn" id="calPrev">‹</button><b>${m.toLocaleString('en', { month: 'long', year: 'numeric' })}</b><button class="btn" id="calToday">Today</button><button class="btn" id="calNext">›</button></div>
+      <div class="grid" id="calGrid">${cells}</div><p class="note">Weekends and past dates are unavailable. ● shows existing bookings for the day.</p></div>
+    <div class="card"><h4>Time slot ${AI.day ? '· ' + AI.day : ''}</h4><div class="slots" id="slotGrid">${slots}</div>
+      <div class="frm"><label>Procedure</label><select id="aiProc">${PROCS.map(p => `<option ${AI.proc === p ? 'selected' : ''}>${p}</option>`).join('')}</select>
+      <label>Resource</label><select id="aiRes">${RESOURCES.map(r => `<option ${AI.res === r ? 'selected' : ''}>${r}</option>`).join('')}</select>
+      <label>Notes</label><input type="text" id="aiNotes" value="${esc(AI.notes)}" placeholder="Optional"></div>
+      <button class="btn primary" id="aiConfirm" style="width:100%;margin-top:14px;height:34px" ${AI.day && AI.slot ? '' : 'disabled'}>${c.booking ? 'Confirm reschedule' : 'Confirm booking'}</button></div></div>`;
+  $('#aiBack').onclick = () => { AI.step = 'cases'; renderAI(); };
+  $('#aiOpen2').onclick = () => aiOpenStudy(c.caseId);
+  $('#aiDcm2').onclick = () => aiCreateDicom(c.caseId);
+  $('#aiApi2').onclick = () => aiCopyPayload(c.caseId);
+  $('#calPrev').onclick = () => { AI.month = new Date(m.getFullYear(), m.getMonth() - 1, 1); renderAISchedule(); };
+  $('#calNext').onclick = () => { AI.month = new Date(m.getFullYear(), m.getMonth() + 1, 1); renderAISchedule(); };
+  $('#calToday').onclick = () => { const t = new Date(); AI.month = new Date(t.getFullYear(), t.getMonth(), 1); renderAISchedule(); };
+  $('#calGrid').onclick = e => { const d = e.target.closest('[data-day]'); if (!d) return; AI.day = d.dataset.day; AI.slot = null; renderAISchedule(); };
+  $('#slotGrid').onclick = e => { const b = e.target.closest('[data-slot]'); if (!b || b.disabled) return; AI.slot = b.dataset.slot; renderAISchedule(); };
+  $('#aiProc').onchange = e => { AI.proc = e.target.value; };
+  $('#aiRes').onchange = e => { AI.res = e.target.value; AI.slot = null; renderAISchedule(); };
+  $('#aiNotes').oninput = e => { AI.notes = e.target.value; };
+  $('#aiConfirm').onclick = () => {
+    const i = AI_BOOK.findIndex(b => b.caseId === c.caseId);
+    const bk = { id: 'BK-' + Date.now().toString(36).toUpperCase(), caseId: c.caseId, study: c.study, date: AI.day, time: AI.slot, procedure: AI.proc, resource: AI.res, notes: AI.notes.trim(), created: Date.now() };
+    if (i >= 0) AI_BOOK.splice(i, 1, bk); else AI_BOOK.push(bk);
+    LS.set('aiBookings', AI_BOOK); c.booking = bk; c.status = 'Scheduled'; AI.lastBooking = bk; AI.step = 'done';
+    notify(`${c.caseId} scheduled: ${bk.procedure} on ${bk.date} at ${bk.time}`, 'success'); renderAI();
+  };
+}
+function renderAIDone() {
+  const c = AI.cases.find(x => x.caseId === AI.selId), b = AI.lastBooking; if (!c || !b) { AI.step = 'cases'; return renderAI(); }
+  $('#aiBody').innerHTML = `<div class="okbox"><div class="tick">✓</div><h2 style="margin:0">Case scheduled</h2><div style="color:var(--mut)">Booking reference ${b.id}</div>
+    <div class="kv"><b>Case ID</b><span class="cid">${c.caseId}</span><b>Patient</b><span>${esc(c.patientName)} · ${esc(c.patientID)}</span><b>Study</b><span>${esc(c.modality)} · ${esc(c.description)} · Acc ${esc(c.accession)}</span>
+    <b>Severity</b><span><span class="sev ${c.severity}">${c.severity}</span> · ${c.confidence}% confidence</span><b>Procedure</b><span>${esc(b.procedure)}</span><b>Date &amp; time</b><span>${b.date} at ${b.time} (30 min)</span><b>Resource</b><span>${esc(b.resource)}</span>${b.notes ? `<b>Notes</b><span>${esc(b.notes)}</span>` : ''}</div>
+    <p class="note">Detailed AI interpretation is available with the images in the viewer's AI Insights panel.</p>
+    <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn primary" id="aiDoneBack">Back to case worklist</button><button class="btn" id="aiDcm3">Create DICOM output</button><button class="btn" id="aiApi3">Copy API payload</button><button class="btn" id="aiIcs">Add to calendar (.ics)</button><button class="btn" id="aiOpen3">Review AI in viewer</button><button class="btn danger" id="aiCancel">Cancel appointment</button></div></div>`;
+  $('#aiDoneBack').onclick = () => { AI.step = 'cases'; renderAI(); };
+  $('#aiDcm3').onclick = () => aiCreateDicom(c.caseId);
+  $('#aiApi3').onclick = () => aiCopyPayload(c.caseId);
+  $('#aiOpen3').onclick = () => aiOpenStudy(c.caseId);
+  $('#aiIcs').onclick = () => {
+    const st = new Date(`${b.date}T${b.time}:00`), en = new Date(st.getTime() + 30 * 60000), f = d => d.toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+    const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//PersistentVision//AI Scheduling//EN', 'BEGIN:VEVENT', `UID:${b.id}@persistentvision`, `DTSTAMP:${f(new Date())}`, `DTSTART:${f(st)}`, `DTEND:${f(en)}`,
+      `SUMMARY:${b.procedure} – ${c.caseId}`, `LOCATION:${b.resource}`, `DESCRIPTION:Case ${c.caseId} · Acc ${c.accession} · ${c.finding}`, 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+    download(new Blob([ics], { type: 'text/calendar' }), `${c.caseId}.ics`);
+  };
+  $('#aiCancel').onclick = () => { if (!confirm(`Cancel the appointment for ${c.caseId}?`)) return;
+    const i = AI_BOOK.findIndex(x => x.caseId === c.caseId); if (i >= 0) AI_BOOK.splice(i, 1); LS.set('aiBookings', AI_BOOK);
+    c.booking = null; c.status = 'Pending scheduling'; AI.step = 'cases'; notify(`Appointment for ${c.caseId} cancelled`, 'warning'); renderAI(); };
+}
+$('#aiClose').onclick = closeAI;
+$('#aiWorkflow').onclick = openAssignmentWorkflow;
+$('#hAI').onclick = () => openAI(V.study && !$('#pageViewer').classList.contains('hidden') ? V.study.study : null);
+
+/* ======================= ROUTER & INIT ======================= */
+function route() {
+  const h = location.hash;
+  if (h.startsWith('#/viewer/')) {
+    $('#pageSearch').classList.add('hidden'); $('#pageViewer').classList.remove('hidden');
+    $('#navSearch').classList.remove('on'); $('#navViewer').classList.remove('hidden'); $('#navViewer').classList.add('on'); $('#navViewer').href = h;
+    V.open(decodeURIComponent(h.slice(9)));
+  } else {
+    if (AI.open) closeAI();
+    setViewerAI(false);
+    V.stopCine(); $('#pageViewer').classList.add('hidden'); $('#pageSearch').classList.remove('hidden');
+    $('#navSearch').classList.add('on'); $('#navViewer').classList.remove('on');
+    refreshStudies();
+  }
+}
+window.addEventListener('hashchange', route);
+(async () => {
+  try { await DB.open(); } catch (e) { notify('IndexedDB unavailable — studies cannot be stored in this browser mode.', 'error'); return; }
+  renderStorage(); route(); updateStorage();
+})();
+</script>
+</body>
+</html>

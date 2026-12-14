@@ -1,6 +1,6 @@
 # Project 3 — Orthanc Archive PACS (`orthanc-archive/`)
 
-Cold-tier **pure-Python Orthanc-compatible Archive PACS server** (no Docker required) using embedded SQLite (`./orthanc-storage/index.sqlite3`), `zlib`-compressed DICOM storage (`StorageCompression: true`), real DICOM TCP listener (`C-ECHO`, `C-STORE`, `C-FIND`), Orthanc REST & DICOMweb APIs, `STABLE_STUDY` webhooks to the RIS Portal, and a built-in Explorer UI + interactive HTML5 Canvas DICOM Slice Viewer.
+Cold-tier **pure-Python Orthanc-compatible Archive PACS server** (no Docker required) using embedded SQLite (`./orthanc-storage/index.sqlite3`), `zlib`-compressed DICOM storage (`StorageCompression: true`), real DICOM TCP listener (`C-ECHO`, `C-STORE`, `C-FIND`), Orthanc REST & DICOMweb APIs, `STABLE_STUDY` webhooks to the RIS Portal, `/login` cookie authentication, and a built-in Explorer UI + **PersistentVision** Web DICOM Viewer.
 
 ---
 
@@ -31,15 +31,18 @@ Cold-tier **pure-Python Orthanc-compatible Archive PACS server** (no Docker requ
 
 | Endpoint | URL / Path | Description |
 | :--- | :--- | :--- |
-| **PACS Explorer UI** | `http://localhost:8043/ui/app/` | Browse archived studies, view zlib compression ratio, launch viewer, or restore studies to Active |
-| **Stone Canvas Viewer** | `http://localhost:8043/stone-webviewer/index.html?study=<StudyInstanceUID>` | Interactive dark-room slice viewer (scroll, cine, W/L presets, invert, zoom, DICOM tags) |
-| **OHIF Canvas Viewer** | `http://localhost:8043/ohif/viewer?StudyInstanceUIDs=<StudyInstanceUID>` | Alias route to the Canvas DICOM slice viewer |
+| **Login & Cookie Session** | `http://localhost:8043/login` | Browser sign-in page issuing an `HttpOnly` `orthanc_session` cookie (`POST /auth/login`, `GET /auth/me`, `POST /auth/logout`); unauthenticated browser pages redirect to `/login?next=...` |
+| **PACS Explorer UI** | `http://localhost:8043/ui/app/` | Browse archived studies, view zlib compression ratio, launch PersistentVision or OHIF, or restore studies to Active |
+| **PersistentVision Viewer** | `http://localhost:8043/persistent-vision/index.html?study=<StudyInstanceUID>` | Full Web DICOM Viewer (`"PersistentVision": {"Enable": true}`) with W/L presets, Pan/Zoom/Scroll, Cine, Length/Angle/ROI measurements, multi-viewport layouts, DICOM tags, AI Insights, and Explorer/RIS/Sign Out links |
+| **OHIF Canvas Viewer** | `http://localhost:8043/ohif/viewer?StudyInstanceUIDs=<StudyInstanceUID>` | Secondary Canvas DICOM slice viewer route |
 | **DICOMweb Root** | `http://localhost:8043/dicom-web` | Supports `STOW-RS` (`POST /dicom-web/studies`) and `QIDO-RS` (`GET /dicom-web/studies`) |
-| **RIS Study Status** | `GET http://localhost:8043/ris-sync/study-status/<AccessionNumber>` | Returns availability, slice count, and `:8043` viewer URLs |
+| **RIS Study Status** | `GET http://localhost:8043/ris-sync/study-status/<AccessionNumber>` | Returns availability, slice count, and `:8043` `persistentViewerUrl` / `ohifViewerUrl` / `explorerUrl` links |
 
 ---
 
-## Configured Users (`config/orthanc.json`)
+## Configured Users & Viewer Config (`config/orthanc.json`)
+
+Viewer integration is enabled via `"PersistentVision": { "Enable": true }`. Browser routes (`/ui/app/`, `/persistent-vision/...`, `/ohif/...`) use `/login` cookie authentication (`orthanc_session`), while REST and DICOMweb endpoints also accept HTTP Basic Auth:
 
 | Username | Password | Role / Purpose |
 | :--- | :--- | :--- |
@@ -63,4 +66,4 @@ Cold-tier **pure-Python Orthanc-compatible Archive PACS server** (no Docker requ
    curl.exe -u ris_service:RisSync@123 http://localhost:8043/statistics
    curl.exe -u ris_service:RisSync@123 http://localhost:8043/ris-sync/study-status/ACC-20261210-034
    ```
-3. **Inspect archived studies in the browser:** Open `http://localhost:8043/ui/app/`, sign in with `admin` / `Admin@123`, and click **Stone Viewer** on any archived study.
+3. **Inspect archived studies in the browser:** Open `http://localhost:8043/ui/app/` (which redirects to `http://localhost:8043/login?next=...`), sign in with `admin` / `Admin@123` (or `radiologist` / `Radio@123`), and click **PersistentVision** on any archived study.

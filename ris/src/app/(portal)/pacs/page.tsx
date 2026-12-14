@@ -298,7 +298,7 @@ export default function PacsManagerPage() {
           </h1>
           <p className="mt-0.5 text-sm text-slate-500">
             Dual-tier Orthanc orchestration: Verified Move between Active
-            (:8042) and Archive (:8043), live DICOM health, and Stone/OHIF launch
+            (:8042) and Archive (:8043), live DICOM health, and PersistentVision/OHIF launch
           </p>
         </div>
         <div className="flex items-center gap-2">

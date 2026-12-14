@@ -41,8 +41,8 @@ Other useful commands:
 ```powershell
 npx.cmd tsc --noEmit   # Typecheck TypeScript
 npm.cmd run build      # Production Next.js build
-npm.cmd run dev        # Start development server on http://localhost:3000
-npm.cmd run start      # Start production server on http://localhost:3000
+npm.cmd run dev        # Start development server on http://localhost:3006
+npm.cmd run start      # Start production server on http://localhost:3006
 ```
 
 ---
@@ -78,10 +78,10 @@ Defined in [`src/lib/schema.ts`](src/lib/schema.ts):
 - **`/login`** — Clinical sign-in with 1-click quick-fill persona cards
 - **`/dashboard`** — 6 KPI cards, Orthanc Active/Archive live health, modality & facility breakdowns, recent audit/webhook feed
 - **`/patients`** — Searchable patient directory with allergy/interpreter badges, registration modal (`DOCTOR`/`ADMIN`), and longitudinal history drawer
-- **`/orders`** — Multi-filter order table, 76-field 7-section clinical inspection modal, New Order drawer with CPT presets & live MWL push (`DOCTOR`/`ADMIN`), Stone/OHIF viewer launch, and Archive/Restore actions (`ADMIN`/`RADIOLOGIST`)
+- **`/orders`** — Multi-filter order table, 76-field 7-section clinical inspection modal, New Order drawer with CPT presets & live MWL push (`DOCTOR`/`ADMIN`), PersistentVision/OHIF viewer launch, and Archive/Restore actions (`ADMIN`/`RADIOLOGIST`)
 - **`/worklist`** — Modality Worklist queue filtered by Modality & Station AE Title, safety screening checklist, **Start Exam** & **Complete Exam** workflow (`TECHNOLOGIST`/`ADMIN`)
-- **`/reports`** — Radiologist reading worklist (`Pending`/`Preliminary`/`Final`/`Critical`), structured report editor with modality templates, critical finding flag, digital sign-off (`RADIOLOGIST`/`ADMIN`), Stone/OHIF viewer launch, and Archive/Restore
-- **`/pacs`** — Dual-tier PACS & Archive Manager with live Orthanc health, tier filter, live Orthanc study lookup, Stone/OHIF/Explorer links, Verified Move controls (`ADMIN`/`RADIOLOGIST`), and PACS/Webhook audit table
+- **`/reports`** — Radiologist reading worklist (`Pending`/`Preliminary`/`Final`/`Critical`), structured report editor with modality templates, critical finding flag, digital sign-off (`RADIOLOGIST`/`ADMIN`), PersistentVision/OHIF viewer launch, and Archive/Restore
+- **`/pacs`** — Dual-tier PACS & Archive Manager with live Orthanc health, tier filter, live Orthanc study lookup, PersistentVision/OHIF/OE2 links, Verified Move controls (`ADMIN`/`RADIOLOGIST`), and PACS/Webhook audit table
 - **`/admin`** — Admin-only user directory & creation, encounter/authorization editor, and full audit log viewer
 
 ---
@@ -120,4 +120,4 @@ Handled in [`src/lib/pacs-client.ts`](src/lib/pacs-client.ts):
 1. **MWL Push on Order Create/Schedule:** Calls `POST http://localhost:8042/ris-sync/worklist` with Basic Auth (`ris_service:RisSync@123`). Orthanc Active writes `{AccessionNumber}.wl` into `orthanc-active/worklists/`. If Orthanc Active is offline, the order is still saved in SQLite and `mwlSync.offline = true` is returned gracefully.
 2. **Webhook Sync (`POST /api/pacs/webhook`):** When a study stabilizes in Orthanc Active or Archive, `orthanc_server.py` sends `STABLE_STUDY` with `accessionNumber`, `studyInstanceUID`, `tier`, and `instanceCount`. RIS updates `pacs_tier`, `pacs_instance_count`, `pacs_last_synced_at`, and records an `ORTHANC_WEBHOOK_STABLE_STUDY` entry in `audit_logs`.
 3. **Verified Move (`POST /api/pacs/transfer`):** Executes `POST /peers/{target}/store` (`Synchronous: true`) on the source Orthanc, verifies destination `instanceCount >= sourceInstanceCount` via `/tools/find` and `GET /studies/{id}`, deletes the source study only after verification succeeds, updates SQLite, and logs `PACS_VERIFIED_MOVE`.
-4. **Built-In Web DICOM Viewers:** Generates direct Viewer links (`/stone-webviewer/index.html?study=...`, `/ohif/viewer?StudyInstanceUIDs=...`, and `/ui/app/#/studies/...`) targeting `:8042` (`ACTIVE`) or `:8043` (`ARCHIVE`).
+4. **Built-In Web DICOM Viewers:** Generates direct Viewer links (`/persistent-vision/index.html?study=...`, `/ohif/viewer?StudyInstanceUIDs=...`, and `/ui/app/#/studies/...`) targeting `:8042` (`ACTIVE`) or `:8043` (`ARCHIVE`), protected by each Orthanc server's `/login` cookie authentication (`orthanc_session`).

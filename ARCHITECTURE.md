@@ -9,8 +9,8 @@ This repository implements an end-to-end **Radiology Information System (RIS)** 
 | Project | Directory | Runtime & Stack | Role |
 | :--- | :--- | :--- | :--- |
 | **Project 1: RIS Portal** | [`ris/`](ris/) | Next.js 15 (App Router, TypeScript, Tailwind CSS) + SQLite (`better-sqlite3` WAL) on Node.js | Clinical worklists, 76-field order management, patient directory, structured reporting, RBAC, audit logging, and PACS orchestration |
-| **Project 2: Orthanc Active PACS** | [`orthanc-active/`](orthanc-active/) | Pure Python (`orthanc_server.py` with `pynetdicom` + `pydicom` + `sqlite3` + `ThreadingHTTPServer`) | Hot-tier uncompressed (`StorageCompression: false`) DICOM server (`C-ECHO`/`C-STORE`/`C-FIND` MWL), REST/DICOMweb, `STABLE_STUDY` webhooks, Explorer UI & HTML5 Canvas DICOM viewer |
-| **Project 3: Orthanc Archive PACS** | [`orthanc-archive/`](orthanc-archive/) | Pure Python (`orthanc_server.py` with `pynetdicom` + `pydicom` + `sqlite3` + `zlib` + `ThreadingHTTPServer`) | Cold-tier compressed (`StorageCompression: true`) long-term DICOM archive, Peer federation with Active, Explorer UI & HTML5 Canvas DICOM viewer |
+| **Project 2: Orthanc Active PACS** | [`orthanc-active/`](orthanc-active/) | Pure Python (`orthanc_server.py` with `pynetdicom` + `pydicom` + `sqlite3` + `ThreadingHTTPServer`) | Hot-tier uncompressed (`StorageCompression: false`) DICOM server (`C-ECHO`/`C-STORE`/`C-FIND` MWL), REST/DICOMweb, `STABLE_STUDY` webhooks, `/login` cookie auth, Explorer UI & PersistentVision Web DICOM Viewer |
+| **Project 3: Orthanc Archive PACS** | [`orthanc-archive/`](orthanc-archive/) | Pure Python (`orthanc_server.py` with `pynetdicom` + `pydicom` + `sqlite3` + `zlib` + `ThreadingHTTPServer`) | Cold-tier compressed (`StorageCompression: true`) long-term DICOM archive, Peer federation with Active, `/login` cookie auth, Explorer UI & PersistentVision Web DICOM Viewer |
 
 Root orchestration scripts [`start-all.ps1`](start-all.ps1) and [`stop-all.ps1`](stop-all.ps1) manage all 3 local processes together while each project remains independently runnable in its own terminal.
 
@@ -24,7 +24,7 @@ flowchart TD
     Modality["Hospital Modalities / Seeders (DAL_MR_02, DAL_CT_ED1, PLN_US_01)"]
 
     subgraph LocalHost["Local Host (127.0.0.1 — No Docker Required)"]
-        RIS["RIS Portal (Next.js :3000)"]
+        RIS["RIS Portal (Next.js :3006)"]
         RISDB["RIS SQLite DB (ris/data/ris.db)"]
         RIS --> RISDB
 
@@ -40,13 +40,13 @@ flowchart TD
     end
 
     Browser -->|"HTTP + Cookie (ris_session)"| RIS
-    Browser -->|"Explorer UI / Canvas DICOM Viewer (:8042)"| Active
-    Browser -->|"Explorer UI / Canvas DICOM Viewer (:8043)"| Archive
+    Browser -->|"Cookie (orthanc_session via /login) / Explorer & PersistentVision (:8042)"| Active
+    Browser -->|"Cookie (orthanc_session via /login) / Explorer & PersistentVision (:8043)"| Archive
 
     RIS -->|"REST + Basic Auth (ris_service) -> :8042"| Active
     RIS -->|"REST + Basic Auth (ris_service) -> :8043"| Archive
-    Active -->|"POST http://127.0.0.1:3000/api/pacs/webhook"| RIS
-    Archive -->|"POST http://127.0.0.1:3000/api/pacs/webhook"| RIS
+    Active -->|"POST http://127.0.0.1:3006/api/pacs/webhook"| RIS
+    Archive -->|"POST http://127.0.0.1:3006/api/pacs/webhook"| RIS
 
     Modality -->|"C-FIND MWL (:4242) / C-STORE or STOW-RS"| Active
     Active <-->|"OrthancPeers REST (:8042 <-> :8043) & DICOM (:4242 <-> :4243)"| Archive
@@ -56,7 +56,7 @@ flowchart TD
 
 | Component | Process | HTTP / Web Port | DICOM Port | DICOM AE Title | Storage Compression |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **RIS Portal** | Next.js (`ris/`) | `3000` | N/A | N/A | N/A (SQLite WAL) |
+| **RIS Portal** | Next.js (`ris/`) | `3006` | N/A | N/A | N/A (SQLite WAL) |
 | **Orthanc Active** | `orthanc-active/scripts/orthanc_server.py` | `8042` | `4242` | `ORTHANC_ACTIVE` | `false` (raw `.dcm`) |
 | **Orthanc Archive** | `orthanc-archive/scripts/orthanc_server.py` | `8043` | `4243` | `ORTHANC_ARCHIVE` | `true` (`.dcm.zlib` level 6) |
 
@@ -188,9 +188,9 @@ flowchart TD
     Tech["Technologist runs exam in RIS (/worklist -> Start / Complete Exam)"]
     CStore["Modality sends DICOM instances via C-STORE (:4242) or STOW-RS (:8042)"]
     OnStable["Orthanc Active OnStableStudy fires on study completion"]
-    Webhook["POST http://127.0.0.1:3000/api/pacs/webhook"]
+    Webhook["POST http://127.0.0.1:3006/api/pacs/webhook"]
     UpdateDB["RIS updates pacs_tier=ACTIVE, pacs_instance_count, study_instance_uid, audit_logs"]
-    Viewers["Clinician opens HTML5 Canvas DICOM Viewer (/stone-webviewer or /ohif) from RIS"]
+    Viewers["Clinician opens PersistentVision (/persistent-vision/index.html) or OHIF (/ohif) from RIS"]
 
     Doctor --> OrdersAPI
     OrdersAPI --> SQLiteOrder
@@ -269,7 +269,7 @@ All three systems (`ris/scripts/seed-from-xlsx.ts`, `orthanc-active/scripts/seed
 | Capability | `ADMIN` (`admin`) | `RADIOLOGIST` (`radiologist`) | `DOCTOR` (`doctor`) | `TECHNOLOGIST` (`technologist`) | `ris_service` |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | Sign in to RIS Portal (`/login`) | Yes | Yes | Yes | Yes | No |
-| Sign in to Active & Archive UI/REST (`:8042` / `:8043`) | Yes | Yes | Yes | Yes | Yes |
+| Sign in to Active & Archive `/login` UI or REST (`:8042` / `:8043`) | Yes | Yes | Yes | Yes | Yes |
 | View Dashboard, Patients, Orders, PACS Health | Yes | Yes | Yes | Yes | REST only |
 | Create / Cancel Radiology Orders & Register Patients | Yes | No | Yes | No | No |
 | Update Insurance Authorizations / Encounters | Yes | No | Yes | No | No |

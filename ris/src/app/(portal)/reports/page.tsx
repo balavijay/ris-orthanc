@@ -316,7 +316,7 @@ export default function ReportsPage() {
           </h1>
           <p className="mt-0.5 text-sm text-slate-500">
             Dictate structured reports, toggle critical findings, launch
-            Stone/OHIF viewers, and sign off Final reports
+            PersistentVision/OHIF viewers, and sign off Final reports
           </p>
         </div>
         <button

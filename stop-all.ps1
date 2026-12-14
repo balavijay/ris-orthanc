@@ -33,8 +33,8 @@ if (Test-Path $PidFile) {
     Remove-Item -Force $PidFile -ErrorAction SilentlyContinue
 }
 
-# Also clear any lingering listeners on ports 3000, 8042, 8043 owned by local dev runs
-foreach ($port in @(3000, 8042, 8043)) {
+# Also clear any lingering listeners on ports 3006, 8042, 8043 owned by local dev runs
+foreach ($port in @(3006, 8042, 8043)) {
     $conns = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
     foreach ($c in $conns) {
         if ($c.OwningProcess -gt 0) {

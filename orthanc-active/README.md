@@ -1,6 +1,6 @@
 # Project 2 — Orthanc Active PACS (`orthanc-active/`)
 
-Hot-tier **pure-Python Orthanc-compatible PACS server** (no Docker required) using embedded SQLite (`./orthanc-storage/index.sqlite3`), uncompressed DICOM storage (`StorageCompression: false`), real DICOM TCP listener (`C-ECHO`, `C-STORE`, `C-FIND` MWL), Orthanc REST & DICOMweb APIs, `STABLE_STUDY` webhooks to the RIS Portal, and a built-in Explorer UI + interactive HTML5 Canvas DICOM Slice Viewer.
+Hot-tier **pure-Python Orthanc-compatible PACS server** (no Docker required) using embedded SQLite (`./orthanc-storage/index.sqlite3`), uncompressed DICOM storage (`StorageCompression: false`), real DICOM TCP listener (`C-ECHO`, `C-STORE`, `C-FIND` MWL), Orthanc REST & DICOMweb APIs, `STABLE_STUDY` webhooks to the RIS Portal, `/login` cookie authentication, and a built-in Explorer UI + **PersistentVision** Web DICOM Viewer.
 
 ---
 
@@ -31,16 +31,19 @@ Hot-tier **pure-Python Orthanc-compatible PACS server** (no Docker required) usi
 
 | Endpoint | URL / Path | Description |
 | :--- | :--- | :--- |
-| **PACS Explorer UI** | `http://localhost:8042/ui/app/` | Browse studies, inspect storage stats, launch viewer, trigger Peer move to Archive, inspect `.wl` MWL queue |
-| **Stone Canvas Viewer** | `http://localhost:8042/stone-webviewer/index.html?study=<StudyInstanceUID>` | Interactive dark-room slice viewer (scroll, cine, W/L presets, invert, zoom, DICOM tags) |
-| **OHIF Canvas Viewer** | `http://localhost:8042/ohif/viewer?StudyInstanceUIDs=<StudyInstanceUID>` | Alias route to the Canvas DICOM slice viewer |
+| **Login & Cookie Session** | `http://localhost:8042/login` | Browser sign-in page issuing an `HttpOnly` `orthanc_session` cookie (`POST /auth/login`, `GET /auth/me`, `POST /auth/logout`); unauthenticated browser pages redirect to `/login?next=...` |
+| **PACS Explorer UI** | `http://localhost:8042/ui/app/` | Browse studies, inspect storage stats, launch PersistentVision or OHIF, trigger Peer move to Archive, inspect `.wl` MWL queue |
+| **PersistentVision Viewer** | `http://localhost:8042/persistent-vision/index.html?study=<StudyInstanceUID>` | Full Web DICOM Viewer (`"PersistentVision": {"Enable": true}`) with W/L presets, Pan/Zoom/Scroll, Cine, Length/Angle/ROI measurements, multi-viewport layouts, DICOM tags, AI Insights, and Explorer/RIS/Sign Out links |
+| **OHIF Canvas Viewer** | `http://localhost:8042/ohif/viewer?StudyInstanceUIDs=<StudyInstanceUID>` | Secondary Canvas DICOM slice viewer route |
 | **DICOMweb Root** | `http://localhost:8042/dicom-web` | Supports `STOW-RS` (`POST /dicom-web/studies`) and `QIDO-RS` (`GET /dicom-web/studies`) |
-| **RIS Study Status** | `GET http://localhost:8042/ris-sync/study-status/<AccessionNumber>` | Returns availability, slice count, and direct viewer URLs |
+| **RIS Study Status** | `GET http://localhost:8042/ris-sync/study-status/<AccessionNumber>` | Returns availability, slice count, and direct `persistentViewerUrl` / `ohifViewerUrl` / `explorerUrl` links |
 | **RIS MWL Sync** | `POST http://localhost:8042/ris-sync/worklist` | Generates `.wl` DICOM worklist file in `orthanc-active/worklists/` |
 
 ---
 
-## Configured Users (`config/orthanc.json`)
+## Configured Users & Viewer Config (`config/orthanc.json`)
+
+Viewer integration is enabled via `"PersistentVision": { "Enable": true }`. Browser routes (`/ui/app/`, `/persistent-vision/...`, `/ohif/...`) use `/login` cookie authentication (`orthanc_session`), while REST and DICOMweb endpoints also accept HTTP Basic Auth:
 
 | Username | Password | Role / Purpose |
 | :--- | :--- | :--- |
@@ -63,4 +66,4 @@ Hot-tier **pure-Python Orthanc-compatible PACS server** (no Docker required) usi
    curl.exe -u ris_service:RisSync@123 http://localhost:8042/system
    curl.exe -u ris_service:RisSync@123 http://localhost:8042/ris-sync/study-status/ACC-20261210-001
    ```
-3. **Inspect seeded studies in the browser:** Open `http://localhost:8042/ui/app/`, sign in with `admin` / `Admin@123` (or `radiologist` / `Radio@123`), and click **Stone Viewer** on any study.
+3. **Inspect seeded studies in the browser:** Open `http://localhost:8042/ui/app/` (which redirects to `http://localhost:8042/login?next=...`), sign in with `admin` / `Admin@123` (or `radiologist` / `Radio@123`), and click **PersistentVision** on any study.

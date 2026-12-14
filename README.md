@@ -11,8 +11,8 @@ For full system diagrams, SQLite schema, Verified Move sequence, deterministic E
 | Project | Folder | Description | Documentation |
 | :--- | :--- | :--- | :--- |
 | **1. RIS Clinical Portal** | [`ris/`](ris/) | Next.js 15 App Router + TypeScript + Tailwind CSS + SQLite (`better-sqlite3` WAL) clinical RIS portal & PACS orchestrator | [`ris/README.md`](ris/README.md) |
-| **2. Orthanc Active PACS** | [`orthanc-active/`](orthanc-active/) | Pure-Python Orthanc-compatible hot-tier PACS (`StorageCompression: false`), DICOM TCP (`C-ECHO`/`C-STORE`/`C-FIND` MWL), REST/DICOMweb, `STABLE_STUDY` webhooks, Explorer UI & Canvas DICOM slice viewer | [`orthanc-active/README.md`](orthanc-active/README.md) |
-| **3. Orthanc Archive PACS** | [`orthanc-archive/`](orthanc-archive/) | Pure-Python Orthanc-compatible cold-tier PACS with `zlib` compression (`StorageCompression: true`), Peer federation, Explorer UI & Canvas DICOM slice viewer | [`orthanc-archive/README.md`](orthanc-archive/README.md) |
+| **2. Orthanc Active PACS** | [`orthanc-active/`](orthanc-active/) | Pure-Python Orthanc-compatible hot-tier PACS (`StorageCompression: false`), DICOM TCP (`C-ECHO`/`C-STORE`/`C-FIND` MWL), REST/DICOMweb, `STABLE_STUDY` webhooks, `/login` cookie auth, Explorer UI & PersistentVision Web DICOM Viewer | [`orthanc-active/README.md`](orthanc-active/README.md) |
+| **3. Orthanc Archive PACS** | [`orthanc-archive/`](orthanc-archive/) | Pure-Python Orthanc-compatible cold-tier PACS with `zlib` compression (`StorageCompression: true`), Peer federation, `/login` cookie auth, Explorer UI & PersistentVision Web DICOM Viewer | [`orthanc-archive/README.md`](orthanc-archive/README.md) |
 
 ---
 
@@ -20,7 +20,7 @@ For full system diagrams, SQLite schema, Verified Move sequence, deterministic E
 
 | Service | Process | HTTP / Web Port | DICOM Port | DICOM AET | Key URLs |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **RIS Portal** | Next.js (`ris/`) | `3000` | — | — | `http://localhost:3000` |
+| **RIS Portal** | Next.js (`ris/`) | `3006` | — | — | `http://localhost:3006` |
 | **Orthanc Active PACS** | `orthanc-active/scripts/orthanc_server.py` | `8042` | `4242` | `ORTHANC_ACTIVE` | `http://localhost:8042/ui/app/` |
 | **Orthanc Archive PACS** | `orthanc-archive/scripts/orthanc_server.py` | `8043` | `4243` | `ORTHANC_ARCHIVE` | `http://localhost:8043/ui/app/` |
 
@@ -68,7 +68,7 @@ From the repository root (`d:\code\gig\ris-orthanc`):
    npm.cmd run build
    cd ..
    ```
-2. **Start all 3 servers in the background (`8042`, `8043`, `3000`):**
+2. **Start all 3 servers in the background (`8042`, `8043`, `3006`):**
    ```powershell
    .\start-all.ps1
    # Or start RIS in dev mode: .\start-all.ps1 -Dev
@@ -99,13 +99,16 @@ python orthanc-active/scripts/orthanc_server.py
 python orthanc-archive/scripts/orthanc_server.py
 ```
 
-### Terminal 3 — Project 1: RIS Portal (`:3000`)
+### Terminal 3 — Project 1: RIS Portal (`:3006`)
 ```powershell
 cd ris
 npm.cmd run db:init
 npm.cmd run db:seed
 npm.cmd run db:crud-demo
 npm.cmd run dev
+# Start / Stop all 3 services (RIS on :3006, Orthanc Active on :8042/:4242, Orthanc Archive on :8043/:4243)
+powershell -ExecutionPolicy Bypass -File .\start-all.ps1
+powershell -ExecutionPolicy Bypass -File .\stop-all.ps1
 ```
 
 ### Verify Health, Seeders & DICOM Operations
@@ -130,17 +133,17 @@ Expected seeded counts:
 
 ---
 
-## Launching the Built-In PACS Explorer & DICOM Slice Viewer
+## Launching the Built-In PACS Explorer & PersistentVision DICOM Viewer
 
-1. Sign into the RIS Portal at **`http://localhost:3000`** (e.g., `radiologist` / `Radio@123` or `admin` / `Admin@123`).
+1. Sign into the RIS Portal at **`http://localhost:3006`** (e.g., `radiologist` / `Radio@123` or `admin` / `Admin@123`).
 2. Open **`/orders`**, **`/reports`**, or **`/pacs`**.
-3. For any order with `pacs_tier` = `ACTIVE` or `ARCHIVE`, click **Stone**, **OHIF**, or **OE2**:
+3. For any order with `pacs_tier` = `ACTIVE` or `ARCHIVE`, click **PersistentVision**, **OHIF**, or **OE2**:
    - **Active Explorer UI:** `http://localhost:8042/ui/app/`
-   - **Active DICOM Viewer:** `http://localhost:8042/stone-webviewer/index.html?study=<StudyInstanceUID>`
+   - **Active PersistentVision Viewer:** `http://localhost:8042/persistent-vision/index.html?study=<StudyInstanceUID>`
    - **Archive Explorer UI:** `http://localhost:8043/ui/app/`
-   - **Archive DICOM Viewer:** `http://localhost:8043/stone-webviewer/index.html?study=<StudyInstanceUID>`
-   - Enter any account from the Credential Parity Table when prompted by HTTP Basic Auth.
-   - The Canvas DICOM Viewer supports slice scrolling (slider, mouse wheel, arrow keys), Cine Play/Pause, Window/Level presets & sliders, Invert, Zoom, and a live DICOM Tag Inspector.
+   - **Archive PersistentVision Viewer:** `http://localhost:8043/persistent-vision/index.html?study=<StudyInstanceUID>`
+   - Unauthenticated browser requests redirect to each Orthanc server's **`/login`** cookie-auth page (`http://localhost:8042/login` or `http://localhost:8043/login`, backed by `POST /auth/login` and an `HttpOnly` `orthanc_session` cookie). Sign in with any account from the Credential Parity Table (REST/DICOMweb APIs also support HTTP Basic Auth).
+   - **PersistentVision** provides multi-viewport layouts (`1×1`–`2×3`), Window/Level presets, Pan/Zoom/Stack Scroll, Cine Play/Pause, Length/Angle/Rectangle ROI measurements, Invert/Rotate/Flip, a live DICOM Tag Inspector, PNG snapshot export, **AI Insights**, and header links back to **Explorer**, **RIS Portal**, and **Sign Out** (`POST /auth/logout`).
 
 ---
 
@@ -148,10 +151,10 @@ Expected seeded counts:
 
 With all 3 services running and seeded:
 
-1. Sign into the RIS Portal (`http://localhost:3000`) as **`admin`** (`Admin@123`) or **`radiologist`** (`Radio@123`).
+1. Sign into the RIS Portal (`http://localhost:3006`) as **`admin`** (`Admin@123`) or **`radiologist`** (`Radio@123`).
 2. Navigate to **`/pacs`** (PACS & Archive Manager) — confirm **Orthanc Active (`ORTHANC_ACTIVE`)** shows `29` studies and **Orthanc Archive (`ORTHANC_ARCHIVE`)** shows `10` studies (`zlib` compressed).
 3. Click **Move to Archive** on any `ACTIVE` study (you can also trigger this from the Explorer UI at `:8042/ui/app/`):
    - RIS locates the study on `orthanc-active`, invokes `POST /peers/archive/store` (`Synchronous: true`), verifies the destination study & instance count on `orthanc-archive`, deletes the local copy on `orthanc-active`, updates SQLite `pacs_tier = 'ARCHIVE'`, and writes a `PACS_VERIFIED_MOVE` entry in `audit_logs`.
-   - Click **Stone** / **OHIF** on the moved study to verify it now opens from `:8043`.
+   - Click **PersistentVision** / **OHIF** on the moved study to verify it now opens from `:8043`.
 4. Click **Restore to Active** on any `ARCHIVE` study to execute the reverse Verified Move back to `orthanc-active` (`:8042`).
 5. **RBAC check:** Sign in as `doctor` (`Doctor@123`) or `technologist` (`Tech@123`) — `/pacs` displays a read-only tier badge and `POST /api/pacs/transfer` enforces HTTP `403 Forbidden`.

@@ -412,7 +412,7 @@ export default function OrdersPage() {
             Radiology Orders & 76-Field Clinical Record
           </h1>
           <p className="mt-0.5 text-sm text-slate-500">
-            Filter imaging orders, inspect HL7/DICOM metadata, launch Stone/OHIF
+            Filter imaging orders, inspect HL7/DICOM metadata, launch PersistentVision/OHIF
             viewers, and manage PACS tiering
           </p>
         </div>
