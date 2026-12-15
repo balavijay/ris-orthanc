@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 export default async function HomePage() {
   const user = await getSessionUser();
   if (user) {
-    redirect('/dashboard');
+    redirect(user.role === 'SCHEDULING_COORDINATOR' ? '/schedule' : '/dashboard');
   }
   redirect('/login');
 }

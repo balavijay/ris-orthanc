@@ -1,4 +1,9 @@
-export type UserRole = 'ADMIN' | 'DOCTOR' | 'TECHNOLOGIST' | 'RADIOLOGIST';
+export type UserRole =
+  | 'ADMIN'
+  | 'DOCTOR'
+  | 'TECHNOLOGIST'
+  | 'RADIOLOGIST'
+  | 'SCHEDULING_COORDINATOR';
 
 export type PacsTier = 'ACTIVE' | 'ARCHIVE' | 'NONE';
 

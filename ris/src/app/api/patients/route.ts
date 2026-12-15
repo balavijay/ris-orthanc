@@ -8,6 +8,7 @@ interface PatientListRow extends Patient {
   order_count: number;
   last_order_date: string | null;
   latest_allergy_status: string | null;
+  case_status: string;
 }
 
 export async function GET(req: NextRequest) {
@@ -17,6 +18,7 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const search = searchParams.get('search')?.trim() || '';
   const interpreter = searchParams.get('interpreter')?.trim() || '';
+  const caseStatus = searchParams.get('caseStatus')?.trim() || '';
 
   const db = getDb();
   const conditions: string[] = [];
@@ -49,7 +51,17 @@ export async function GET(req: NextRequest) {
           WHERE o2.mrn = p.mrn
           ORDER BY o2.order_date_time DESC
           LIMIT 1
-        ) AS latest_allergy_status
+        ) AS latest_allergy_status,
+        COALESCE(
+          (
+            SELECT o3.order_status
+            FROM radiology_orders o3
+            WHERE o3.mrn = p.mrn
+            ORDER BY o3.order_date_time DESC, o3.record_id DESC
+            LIMIT 1
+          ),
+          'No Orders'
+        ) AS case_status
       FROM patients p
       LEFT JOIN radiology_orders o ON o.mrn = p.mrn
       ${whereClause}
@@ -58,7 +70,16 @@ export async function GET(req: NextRequest) {
     `)
     .all(...params) as PatientListRow[];
 
-  return NextResponse.json({ patients: rows.map((r) => ({ ...r })) });
+  const filtered =
+    caseStatus && caseStatus.toUpperCase() !== 'ALL'
+      ? rows.filter(
+          (r) =>
+            (r.case_status || 'No Orders').toLowerCase() ===
+            caseStatus.toLowerCase()
+        )
+      : rows;
+
+  return NextResponse.json({ patients: filtered.map((r) => ({ ...r })) });
 }
 
 export async function POST(req: NextRequest) {

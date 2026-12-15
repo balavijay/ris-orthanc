@@ -41,7 +41,12 @@ function collectRooms(
 }
 
 export async function GET(req: NextRequest) {
-  const auth = await requireAuth(req);
+  const auth = await requireAuth(req, [
+    'ADMIN',
+    'TECHNOLOGIST',
+    'RADIOLOGIST',
+    'SCHEDULING_COORDINATOR',
+  ]);
   if ('response' in auth) return auth.response;
 
   const { searchParams } = new URL(req.url);
@@ -118,7 +123,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireAuth(req, ['ADMIN', 'DOCTOR']);
+  const auth = await requireAuth(req, ['ADMIN', 'SCHEDULING_COORDINATOR']);
   if ('response' in auth) return auth.response;
 
   try {
@@ -254,7 +259,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const auth = await requireAuth(req, ['ADMIN', 'TECHNOLOGIST']);
+  const auth = await requireAuth(req, ['ADMIN', 'TECHNOLOGIST', 'SCHEDULING_COORDINATOR']);
   if ('response' in auth) return auth.response;
 
   try {

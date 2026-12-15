@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Activity,
   AlertCircle,
   ArrowRight,
+  CalendarClock,
   Lock,
   ScanLine,
   ShieldCheck,
@@ -13,67 +14,91 @@ import {
   User,
   UserCheck,
 } from 'lucide-react';
+import type { UserRole } from '@/lib/types';
 
-interface PersonaPreset {
+interface LoginPersonaUser {
+  id: number;
   username: string;
-  password: string;
-  fullName: string;
-  role: string;
-  department: string;
+  full_name: string;
+  role: UserRole;
+  provider_or_tech_id: string | null;
+  department: string | null;
+  demo_password: string | null;
+}
+
+interface RoleMeta {
+  label: string;
   badgeColor: string;
   description: string;
   icon: React.ComponentType<{ className?: string }>;
 }
 
-const PERSONAS: PersonaPreset[] = [
-  {
-    username: 'radiologist',
-    password: 'Radio@123',
-    fullName: 'Dr. Victor Sterling',
-    role: 'RADIOLOGIST',
-    department: 'Diagnostic Radiology · RAD-901',
+const ROLE_META: Record<UserRole, RoleMeta> = {
+  RADIOLOGIST: {
+    label: 'RADIOLOGIST',
     badgeColor: 'bg-sky-700 text-white',
-    description: 'Read studies, sign reports, launch PersistentVision/OHIF, manage PACS tiering',
+    description:
+      'Read studies, sign reports, launch PersistentVision/OHIF, manage PACS tiering',
     icon: Activity,
   },
-  {
-    username: 'doctor',
-    password: 'Doctor@123',
-    fullName: 'Dr. Aris Thorne',
-    role: 'DOCTOR',
-    department: 'Internal Medicine · PRV-4410',
+  DOCTOR: {
+    label: 'DOCTOR',
     badgeColor: 'bg-emerald-700 text-white',
-    description: 'Place imaging orders, review patient history & finalized reports',
+    description:
+      'Place imaging orders, review patient history & finalized reports',
     icon: Stethoscope,
   },
-  {
-    username: 'technologist',
-    password: 'Tech@123',
-    fullName: 'Alex Rivera, RT(R)(MR)',
-    role: 'TECHNOLOGIST',
-    department: 'Imaging Operations · TECH-802',
+  TECHNOLOGIST: {
+    label: 'TECHNOLOGIST',
     badgeColor: 'bg-indigo-700 text-white',
-    description: 'Execute Modality Worklist, verify safety screening, start/complete exams',
+    description:
+      'Execute Modality Worklist, verify safety screening, upload DICOMs & complete exams',
     icon: ScanLine,
   },
-  {
-    username: 'admin',
-    password: 'Admin@123',
-    fullName: 'Sarah Jenkins',
-    role: 'ADMIN',
-    department: 'RIS / PACS Administration · ADM-001',
+  ADMIN: {
+    label: 'ADMIN',
     badgeColor: 'bg-slate-800 text-white',
-    description: 'Full system access, user management, Verified PACS Move & audit logs',
+    description:
+      'Full system access, user management, Verified PACS Move & audit logs',
     icon: ShieldCheck,
   },
-];
+  SCHEDULING_COORDINATOR: {
+    label: 'Scheduling Coordinator',
+    badgeColor: 'bg-teal-700 text-white',
+    description:
+      'Manage Scheduling & Arrival desk, book modality slots & check in patients',
+    icon: CalendarClock,
+  },
+};
 
 export default function LoginPage() {
   const router = useRouter();
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const [personas, setPersonas] = useState<LoginPersonaUser[]>([]);
+  const [personasLoading, setPersonasLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/personas', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { users?: LoginPersonaUser[] } | null) => {
+        if (active && Array.isArray(data?.users)) {
+          setPersonas(data.users);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setPersonasLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function submitCredentials(userVal: string, passVal: string) {
     setError(null);
@@ -90,7 +115,11 @@ export default function LoginPage() {
         setLoading(false);
         return;
       }
-      router.push('/dashboard');
+      const nextPath =
+        data.user?.role === 'SCHEDULING_COORDINATOR'
+          ? '/schedule'
+          : '/dashboard';
+      router.push(nextPath);
       router.refresh();
     } catch (err) {
       setError(
@@ -105,12 +134,17 @@ export default function LoginPage() {
     submitCredentials(username, password);
   }
 
-  function handleQuickFill(persona: PersonaPreset, autoLogin = false) {
+  function handleQuickFill(persona: LoginPersonaUser, autoLogin = false) {
     setUsername(persona.username);
-    setPassword(persona.password);
     setError(null);
-    if (autoLogin) {
-      submitCredentials(persona.username, persona.password);
+    if (persona.demo_password) {
+      setPassword(persona.demo_password);
+      if (autoLogin) {
+        submitCredentials(persona.username, persona.demo_password);
+      }
+    } else {
+      setPassword('');
+      passwordInputRef.current?.focus();
     }
   }
 
@@ -176,16 +210,16 @@ export default function LoginPage() {
         </div>
       </div>
 
-      {/* Right Login + Quick-Fill Personas */}
+      {/* Right Login + All Clinical Users Directory */}
       <div className="flex flex-1 items-center justify-center bg-slate-50 p-6 sm:p-10">
-        <div className="w-full max-w-xl space-y-6">
+        <div className="w-full max-w-2xl space-y-6">
           <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
             <div className="mb-6">
               <h2 className="text-xl font-bold text-slate-900">
                 Clinician Sign In
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                Enter your RIS credentials or select a clinical persona below.
+                Enter your RIS credentials or select any clinical account below.
               </p>
             </div>
 
@@ -228,6 +262,7 @@ export default function LoginPage() {
                 <div className="relative">
                   <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                   <input
+                    ref={passwordInputRef}
                     id="password"
                     type="password"
                     required
@@ -250,74 +285,97 @@ export default function LoginPage() {
             </form>
           </div>
 
-          {/* 4 Quick-Fill Persona Cards */}
+          {/* All Database Users Cards */}
           <div>
             <div className="mb-3 flex items-center justify-between">
               <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
                 <UserCheck className="h-3.5 w-3.5 text-sky-600" />
-                Quick-Fill Clinical Personas
+                All Clinical Users ({personasLoading ? '…' : personas.length})
               </p>
               <span className="text-[11px] text-slate-400">
                 Click card to fill · Click Sign In to launch
               </span>
             </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {PERSONAS.map((p) => {
-                const Icon = p.icon;
-                const selected = username === p.username;
-                return (
+
+            {personasLoading ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {[0, 1, 2, 3].map((idx) => (
                   <div
-                    key={p.username}
-                    onClick={() => handleQuickFill(p, false)}
-                    className={`cursor-pointer rounded-xl border bg-white p-3.5 transition ${
-                      selected
-                        ? 'border-sky-600 ring-2 ring-sky-600/20'
-                        : 'border-slate-200 hover:border-slate-300 hover:shadow-sm'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
-                          <Icon className="h-4 w-4" />
+                    key={idx}
+                    className="h-32 animate-pulse rounded-xl border border-slate-200 bg-white/70 p-3.5"
+                  />
+                ))}
+              </div>
+            ) : personas.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-xs text-slate-500">
+                No user accounts found in RIS database. Sign in manually above.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {personas.map((p) => {
+                  const meta = ROLE_META[p.role] || ROLE_META.DOCTOR;
+                  const Icon = meta.icon;
+                  const selected = username === p.username;
+                  const deptLine = [p.department, p.provider_or_tech_id]
+                    .filter(Boolean)
+                    .join(' · ');
+
+                  return (
+                    <div
+                      key={p.id}
+                      onClick={() => handleQuickFill(p, false)}
+                      className={`cursor-pointer rounded-xl border bg-white p-3.5 transition ${
+                        selected
+                          ? 'border-sky-600 ring-2 ring-sky-600/20'
+                          : 'border-slate-200 hover:border-slate-300 hover:shadow-sm'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
+                            <Icon className="h-4 w-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-bold text-slate-900">
+                              {p.full_name}
+                            </p>
+                            <p className="truncate text-[11px] text-slate-500">
+                              {deptLine || 'Clinical Staff'}
+                            </p>
+                          </div>
                         </div>
-                        <div>
-                          <p className="text-sm font-bold text-slate-900">
-                            {p.fullName}
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            {p.department}
-                          </p>
-                        </div>
+                        <span
+                          className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${meta.badgeColor}`}
+                        >
+                          {meta.label}
+                        </span>
                       </div>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${p.badgeColor}`}
-                      >
-                        {p.role}
-                      </span>
+                      <p className="mt-2 text-xs text-slate-600">
+                        {meta.description}
+                      </p>
+                      <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2">
+                        <code className="truncate text-[11px] text-slate-500">
+                          {p.demo_password
+                            ? `${p.username} / ${p.demo_password}`
+                            : `${p.username} · custom password`}
+                        </code>
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleQuickFill(p, Boolean(p.demo_password));
+                          }}
+                          className="shrink-0 rounded bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100"
+                        >
+                          {p.demo_password ? 'Sign In →' : 'Use Account'}
+                        </button>
+                      </div>
                     </div>
-                    <p className="mt-2 text-xs text-slate-600">
-                      {p.description}
-                    </p>
-                    <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2">
-                      <code className="text-[11px] text-slate-500">
-                        {p.username} / {p.password}
-                      </code>
-                      <button
-                        type="button"
-                        disabled={loading}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleQuickFill(p, true);
-                        }}
-                        className="rounded bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100"
-                      >
-                        Sign In →
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       </div>

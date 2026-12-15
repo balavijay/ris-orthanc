@@ -92,6 +92,25 @@ export function AppShell({
     };
   }, [pathname]);
 
+  const redirectTarget: string | null =
+    user.role === 'SCHEDULING_COORDINATOR' &&
+    pathname !== '/schedule' &&
+    !pathname.startsWith('/schedule/')
+      ? '/schedule'
+      : user.role === 'DOCTOR' &&
+          (pathname === '/schedule' ||
+            pathname.startsWith('/schedule/') ||
+            pathname === '/hl7' ||
+            pathname.startsWith('/hl7/'))
+        ? '/dashboard'
+        : null;
+
+  useEffect(() => {
+    if (redirectTarget) {
+      router.replace(redirectTarget);
+    }
+  }, [redirectTarget, router]);
+
   async function handleLogout() {
     setLoggingOut(true);
     try {
@@ -102,9 +121,19 @@ export function AppShell({
     }
   }
 
-  const visibleNav = NAV_ITEMS.filter(
-    (item) => !item.roles || item.roles.includes(user.role)
-  );
+  const visibleNav = NAV_ITEMS.filter((item) => {
+    if (user.role === 'SCHEDULING_COORDINATOR') {
+      return item.href === '/schedule';
+    }
+    if (user.role === 'DOCTOR') {
+      return (
+        item.href !== '/schedule' &&
+        item.href !== '/hl7' &&
+        (!item.roles || item.roles.includes(user.role))
+      );
+    }
+    return !item.roles || item.roles.includes(user.role);
+  });
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-slate-900 text-slate-100">
@@ -316,7 +345,17 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6">{children}</main>
+        <main className="flex-1 p-4 sm:p-6">
+          {redirectTarget ? (
+            <div className="flex min-h-[40vh] items-center justify-center text-sm text-slate-500">
+              {redirectTarget === '/schedule'
+                ? 'Redirecting to Scheduling & Arrival…'
+                : 'Redirecting to Executive Dashboard…'}
+            </div>
+          ) : (
+            children
+          )}
+        </main>
       </div>
     </div>
   );

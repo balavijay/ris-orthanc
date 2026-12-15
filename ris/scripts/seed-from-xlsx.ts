@@ -172,6 +172,15 @@ async function main() {
       department: 'RIS / PACS Administration',
       created_at: seedNow,
     },
+    {
+      username: 'sofia',
+      password_hash: await bcrypt.hash('Sched@123', 10),
+      full_name: 'Sofia Martin',
+      role: 'SCHEDULING_COORDINATOR',
+      provider_or_tech_id: 'SCH-301',
+      department: 'Patient Scheduling & Front Desk',
+      created_at: seedNow,
+    },
   ];
 
   const insertUser = db.prepare(`
@@ -433,7 +442,7 @@ async function main() {
       null,
       null,
       null,
-      `Seeded 4 users, 50 patients, 50 encounters, 50 orders (ARCHIVE=${archiveCount}, ACTIVE=${activeCount}, NONE=${noneCount}), ${reportCount} reports from radiology_orders_synthetic_data_2.xlsx`,
+      `Seeded ${seededUsers.length} users, 50 patients, 50 encounters, 50 orders (ARCHIVE=${archiveCount}, ACTIVE=${activeCount}, NONE=${noneCount}), ${reportCount} reports from radiology_orders_synthetic_data_2.xlsx`,
       seedNow
     );
 

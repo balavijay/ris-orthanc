@@ -4,7 +4,13 @@ import { nowIso } from '@/lib/date-utils';
 import { getDb, writeAuditLog } from '@/lib/db';
 import type { PublicUser, UserRole } from '@/lib/types';
 
-const VALID_ROLES: UserRole[] = ['ADMIN', 'DOCTOR', 'TECHNOLOGIST', 'RADIOLOGIST'];
+const VALID_ROLES: UserRole[] = [
+  'ADMIN',
+  'DOCTOR',
+  'TECHNOLOGIST',
+  'RADIOLOGIST',
+  'SCHEDULING_COORDINATOR',
+];
 
 export async function GET(req: NextRequest) {
   const auth = await requireAuth(req, ['ADMIN']);

@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
   full_name TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('ADMIN', 'DOCTOR', 'TECHNOLOGIST', 'RADIOLOGIST')),
+  role TEXT NOT NULL CHECK (role IN ('ADMIN', 'DOCTOR', 'TECHNOLOGIST', 'RADIOLOGIST', 'SCHEDULING_COORDINATOR')),
   provider_or_tech_id TEXT,
   department TEXT,
   created_at TEXT NOT NULL
@@ -204,8 +204,37 @@ function ensureColumn(
   }
 }
 
+function ensureUsersRoleConstraint(db: Database.Database): void {
+  const row = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'")
+    .get() as { sql?: string } | undefined;
+  if (!row?.sql || row.sql.includes('SCHEDULING_COORDINATOR')) {
+    return;
+  }
+
+  db.transaction(() => {
+    db.exec(`
+      CREATE TABLE users_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL,
+        full_name TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('ADMIN', 'DOCTOR', 'TECHNOLOGIST', 'RADIOLOGIST', 'SCHEDULING_COORDINATOR')),
+        provider_or_tech_id TEXT,
+        department TEXT,
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO users_new (id, username, password_hash, full_name, role, provider_or_tech_id, department, created_at)
+      SELECT id, username, password_hash, full_name, role, provider_or_tech_id, department, created_at FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_new RENAME TO users;
+    `);
+  })();
+}
+
 export function ensureSchema(db: Database.Database): void {
   db.exec(SCHEMA_SQL);
+  ensureUsersRoleConstraint(db);
 
   // Safe, idempotent migrations for existing SQLite databases
   ensureColumn(db, 'radiology_orders', 'arrived_date_time', 'TEXT');

@@ -173,9 +173,12 @@ export default function SchedulePage() {
   }, [loadSchedule]);
 
   const canSchedule =
-    currentUser?.role === 'ADMIN' || currentUser?.role === 'DOCTOR';
+    currentUser?.role === 'ADMIN' ||
+    currentUser?.role === 'SCHEDULING_COORDINATOR';
   const canArrive =
-    currentUser?.role === 'ADMIN' || currentUser?.role === 'TECHNOLOGIST';
+    currentUser?.role === 'ADMIN' ||
+    currentUser?.role === 'TECHNOLOGIST' ||
+    currentUser?.role === 'SCHEDULING_COORDINATOR';
 
   const unscheduled = useMemo(
     () => scheduleData?.unscheduled ?? [],
@@ -502,7 +505,7 @@ export default function SchedulePage() {
           </div>
           {!canSchedule && (
             <span className="rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-              Read-only ({currentUser?.role || 'Staff'}) — ADMIN or DOCTOR required to schedule
+              Read-only ({currentUser?.role || 'Staff'}) — ADMIN or Scheduling Coordinator required to schedule
             </span>
           )}
         </div>
@@ -564,7 +567,7 @@ export default function SchedulePage() {
                         title={
                           canSchedule
                             ? 'Assign date, time slot, and modality room'
-                            : 'Only ADMIN or DOCTOR can schedule appointments'
+                            : 'Only ADMIN or Scheduling Coordinator can schedule appointments'
                         }
                         className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
                       >
@@ -591,7 +594,7 @@ export default function SchedulePage() {
           </div>
           {!canArrive && (
             <span className="rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-              Arrival check-in enabled for ADMIN & TECHNOLOGIST
+              Arrival check-in enabled for ADMIN, TECHNOLOGIST &amp; Scheduling Coordinator
             </span>
           )}
         </div>
@@ -664,7 +667,7 @@ export default function SchedulePage() {
                           title={
                             canArrive
                               ? 'Mark patient as arrived and dispatch ORM^O01'
-                              : 'Only ADMIN or TECHNOLOGIST can mark arrived'
+                              : 'Only ADMIN, TECHNOLOGIST, or Scheduling Coordinator can mark arrived'
                           }
                           className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
                         >
@@ -678,7 +681,7 @@ export default function SchedulePage() {
                           title={
                             canSchedule
                               ? 'Reschedule date, time, or room'
-                              : 'Only ADMIN or DOCTOR can reschedule'
+                              : 'Only ADMIN or Scheduling Coordinator can reschedule'
                           }
                           className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                         >

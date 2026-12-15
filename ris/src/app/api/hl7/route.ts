@@ -4,7 +4,7 @@ import { getDb } from '@/lib/db';
 import type { Hl7Message } from '@/lib/types';
 
 export async function GET(req: NextRequest) {
-  const auth = await requireAuth(req);
+  const auth = await requireAuth(req, ['ADMIN', 'TECHNOLOGIST', 'RADIOLOGIST']);
   if ('response' in auth) return auth.response;
 
   const { searchParams } = new URL(req.url);

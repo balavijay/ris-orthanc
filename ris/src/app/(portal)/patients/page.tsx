@@ -39,6 +39,7 @@ interface PatientRow extends Patient {
   order_count: number;
   last_order_date: string | null;
   latest_allergy_status: string | null;
+  case_status: string;
 }
 
 function computeAge(dob: string | null | undefined): number | null {
@@ -64,6 +65,7 @@ export default function PatientsPage() {
   const [allergyFilter, setAllergyFilter] = useState('');
   const [payerFilter, setPayerFilter] = useState('');
   const [cityFilter, setCityFilter] = useState('');
+  const [caseStatusFilter, setCaseStatusFilter] = useState('');
   const [ageMin, setAgeMin] = useState('');
   const [ageMax, setAgeMax] = useState('');
   const [payerByMrn, setPayerByMrn] = useState<Record<string, string[]>>({});
@@ -191,6 +193,23 @@ export default function PatientsPage() {
     return Array.from(set).sort();
   }, [payerByMrn]);
 
+  const caseStatusOptions = useMemo(() => {
+    const base = [
+      'Ordered',
+      'Scheduled',
+      'Arrived',
+      'In Progress',
+      'Completed',
+      'Cancelled',
+      'No Orders',
+    ];
+    const set = new Set<string>(base);
+    for (const pt of patients) {
+      if (pt.case_status) set.add(pt.case_status.trim());
+    }
+    return Array.from(set);
+  }, [patients]);
+
   const filteredPatients = useMemo(() => {
     const minAgeNum = ageMin.trim() ? Number(ageMin.trim()) : null;
     const maxAgeNum = ageMax.trim() ? Number(ageMax.trim()) : null;
@@ -229,6 +248,13 @@ export default function PatientsPage() {
       ) {
         return false;
       }
+      if (
+        caseStatusFilter &&
+        (pt.case_status || 'No Orders').trim().toLowerCase() !==
+          caseStatusFilter.toLowerCase()
+      ) {
+        return false;
+      }
       if (minAgeNum !== null || maxAgeNum !== null) {
         const age = computeAge(pt.date_of_birth);
         if (age === null) return false;
@@ -249,6 +275,7 @@ export default function PatientsPage() {
     payerFilter,
     payerByMrn,
     cityFilter,
+    caseStatusFilter,
     ageMin,
     ageMax,
   ]);
@@ -261,6 +288,7 @@ export default function PatientsPage() {
       allergyFilter ||
       payerFilter ||
       cityFilter ||
+      caseStatusFilter ||
       ageMin.trim() ||
       ageMax.trim()
   );
@@ -273,6 +301,7 @@ export default function PatientsPage() {
     setAllergyFilter('');
     setPayerFilter('');
     setCityFilter('');
+    setCaseStatusFilter('');
     setAgeMin('');
     setAgeMax('');
   }
@@ -398,7 +427,7 @@ export default function PatientsPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 sm:grid-cols-3 lg:grid-cols-7">
+        <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 sm:grid-cols-4 xl:grid-cols-8">
           <div>
             <label className="mb-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
               <Filter className="h-2.5 w-2.5" />
@@ -500,6 +529,24 @@ export default function PatientsPage() {
 
           <div>
             <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Case Status
+            </label>
+            <select
+              value={caseStatusFilter}
+              onChange={(e) => setCaseStatusFilter(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-sky-600 focus:outline-none"
+            >
+              <option value="">All Case Statuses</option>
+              {caseStatusOptions.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
               Age Min
             </label>
             <input
@@ -541,6 +588,7 @@ export default function PatientsPage() {
                 <th className="px-4 py-3">DOB / Sex</th>
                 <th className="px-4 py-3">Contact</th>
                 <th className="px-4 py-3">Safety / Allergy</th>
+                <th className="px-4 py-3">Case Status</th>
                 <th className="px-4 py-3">Language</th>
                 <th className="px-4 py-3">Orders</th>
                 <th className="px-4 py-3 text-right">History</th>
@@ -550,7 +598,7 @@ export default function PatientsPage() {
               {loading ? (
                 <tr>
                   <td
-                    colSpan={8}
+                    colSpan={9}
                     className="px-4 py-10 text-center text-sm text-slate-400"
                   >
                     Loading patient directory…
@@ -559,7 +607,7 @@ export default function PatientsPage() {
               ) : filteredPatients.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={8}
+                    colSpan={9}
                     className="px-4 py-10 text-center text-sm text-slate-400"
                   >
                     No patients matched your current filters.
@@ -613,6 +661,9 @@ export default function PatientsPage() {
                     </td>
                     <td className="px-4 py-3">
                       <AllergyBadge allergy={pt.latest_allergy_status} />
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3">
+                      <OrderStatusBadge status={pt.case_status} />
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-xs">
                       <span className="font-mono uppercase text-slate-700">
