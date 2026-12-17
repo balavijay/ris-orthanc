@@ -124,7 +124,7 @@ class AcquisitionDecisionRequest(BaseModel):
     """Human-in-the-loop sign-off / repeat / protocol approval / escalation decision."""
 
     decision: Literal["sign_off", "request_repeat", "approve_protocol", "escalate"]
-    actor: str = "technologist"
+    actor: str = "ravi"
     actor_role: str = "TECHNOLOGIST"
     notes: str | None = None
 

@@ -138,7 +138,7 @@ async function main() {
 
   const seededUsers = [
     {
-      username: 'doctor',
+      username: 'daniel',
       password_hash: await bcrypt.hash('Doctor@123', 10),
       full_name: 'Dr. Aris Thorne',
       role: 'DOCTOR',
@@ -156,7 +156,7 @@ async function main() {
       created_at: seedNow,
     },
     {
-      username: 'technologist',
+      username: 'ravi',
       password_hash: await bcrypt.hash('Tech@123', 10),
       full_name: 'Alex Rivera, RT(R)(MR)',
       role: 'TECHNOLOGIST',
@@ -165,7 +165,7 @@ async function main() {
       created_at: seedNow,
     },
     {
-      username: 'radiologist',
+      username: 'elena',
       password_hash: await bcrypt.hash('Radio@123', 10),
       full_name: 'Dr. Victor Sterling',
       role: 'RADIOLOGIST',

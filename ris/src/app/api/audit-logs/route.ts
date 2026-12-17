@@ -11,6 +11,9 @@ export async function GET(req: NextRequest) {
   const eventType = searchParams.get('eventType')?.trim() || '';
   const tier = searchParams.get('tier')?.trim() || '';
   const search = searchParams.get('search')?.trim() || '';
+  const recordId = searchParams.get('recordId')?.trim() || '';
+  const accessionNumber = searchParams.get('accessionNumber')?.trim() || '';
+  const studyInstanceUid = searchParams.get('studyInstanceUid')?.trim() || '';
   const limit = Math.min(
     Math.max(Number(searchParams.get('limit') || 100), 1),
     500
@@ -19,6 +22,23 @@ export async function GET(req: NextRequest) {
   const db = getDb();
   const conditions: string[] = [];
   const params: unknown[] = [];
+
+  const recordOrClauses: string[] = [];
+  if (recordId) {
+    recordOrClauses.push('record_id = ?');
+    params.push(recordId);
+  }
+  if (accessionNumber) {
+    recordOrClauses.push('accession_number = ?');
+    params.push(accessionNumber);
+  }
+  if (studyInstanceUid) {
+    recordOrClauses.push('study_instance_uid = ?');
+    params.push(studyInstanceUid);
+  }
+  if (recordOrClauses.length > 0) {
+    conditions.push(`(${recordOrClauses.join(' OR ')})`);
+  }
 
   if (eventType && eventType !== 'ALL') {
     conditions.push('event_type = ?');

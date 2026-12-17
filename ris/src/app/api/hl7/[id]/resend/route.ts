@@ -10,8 +10,6 @@ export async function POST(
   const auth = await requireAuth(req, [
     'ADMIN',
     'DOCTOR',
-    'TECHNOLOGIST',
-    'RADIOLOGIST',
   ]);
   if ('response' in auth) return auth.response;
 

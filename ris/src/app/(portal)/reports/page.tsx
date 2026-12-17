@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Circle,
+  FileClock,
   FileText,
   History,
   Loader2,
@@ -36,6 +37,7 @@ import { ViewerButtons } from '@/components/ViewerButtons';
 import type {
   AcquireCheckRecord,
   AiDraft,
+  AuditLog,
   PatientDetailResponse,
   RadiologyOrderWithContext,
   RadiologyReport,
@@ -381,6 +383,13 @@ export default function ReportsPage() {
   ]);
   const [distributing, setDistributing] = useState(false);
 
+  // Audit Trail modal state
+  const [auditTrailOpen, setAuditTrailOpen] = useState(false);
+  const [auditTrailLogs, setAuditTrailLogs] = useState<AuditLog[]>([]);
+  const [auditTrailLoading, setAuditTrailLoading] = useState(false);
+  const [auditTrailError, setAuditTrailError] = useState<string | null>(null);
+  const [auditTrailSearch, setAuditTrailSearch] = useState('');
+
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -514,6 +523,76 @@ export default function ReportsPage() {
       setAiAssistedFlag(Boolean(r.ai_assisted));
     }
   }, [selected]);
+
+  // Reset audit trail modal when selected record changes
+  useEffect(() => {
+    setAuditTrailOpen(false);
+    setAuditTrailLogs([]);
+    setAuditTrailError(null);
+    setAuditTrailSearch('');
+  }, [activeRecordId]);
+
+  const fetchAuditTrail = useCallback(
+    async (targetCase: RadiologyOrderWithContext | RadiologyReportWithContext) => {
+      setAuditTrailLoading(true);
+      setAuditTrailError(null);
+      try {
+        const qs = new URLSearchParams({
+          recordId: targetCase.record_id,
+          accessionNumber: targetCase.accession_number,
+          limit: '500',
+        });
+        if (targetCase.study_instance_uid) {
+          qs.set('studyInstanceUid', targetCase.study_instance_uid);
+        }
+        const res = await fetch(`/api/audit-logs?${qs.toString()}`, {
+          cache: 'no-store',
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          setAuditTrailError(
+            json.error || `Failed to load audit trail (HTTP ${res.status})`
+          );
+          setAuditTrailLogs([]);
+          return;
+        }
+        setAuditTrailLogs(Array.isArray(json.logs) ? json.logs : []);
+      } catch (err) {
+        setAuditTrailError(
+          err instanceof Error ? err.message : 'Unable to reach audit log service'
+        );
+        setAuditTrailLogs([]);
+      } finally {
+        setAuditTrailLoading(false);
+      }
+    },
+    []
+  );
+
+  function handleOpenAuditTrail() {
+    if (!activeCase) return;
+    setAuditTrailSearch('');
+    setAuditTrailOpen(true);
+    void fetchAuditTrail(activeCase);
+  }
+
+  const filteredAuditLogs = useMemo(() => {
+    const q = auditTrailSearch.trim().toLowerCase();
+    if (!q) return auditTrailLogs;
+    return auditTrailLogs.filter((log) => {
+      const hay = [
+        log.event_type,
+        log.actor_username,
+        log.details,
+        log.source_tier,
+        log.target_tier,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [auditTrailLogs, auditTrailSearch]);
 
   // Reset finding checkboxes whenever active draft changes
   useEffect(() => {
@@ -1345,6 +1424,15 @@ export default function ReportsPage() {
                       showExplorer
                       compact
                     />
+                    <button
+                      type="button"
+                      onClick={handleOpenAuditTrail}
+                      title={`View audit trail for ${activeCase.record_id}`}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+                    >
+                      <FileClock className="h-3 w-3 text-slate-600" />
+                      Audit trail
+                    </button>
                     {canSign && activeCase.pacs_tier === 'ACTIVE' && (
                       <button
                         type="button"
@@ -2223,6 +2311,145 @@ export default function ReportsPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Audit Trail Modal */}
+      {auditTrailOpen && activeCase && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 print:hidden">
+          <div className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 bg-slate-50 px-6 py-4">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <FileClock className="h-4 w-4 text-sky-700" />
+                  <h3 className="text-base font-bold text-slate-900">
+                    Audit Trail — {activeCase.accession_number}
+                  </h3>
+                  <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
+                    {auditTrailLoading
+                      ? 'Loading…'
+                      : `${auditTrailLogs.length} event${auditTrailLogs.length === 1 ? '' : 's'}`}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {activeCase.patient_name} · MRN: {activeCase.mrn} · Record ID:{' '}
+                  <span className="font-mono font-semibold text-slate-700">
+                    {activeCase.record_id}
+                  </span>
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={auditTrailLoading}
+                  onClick={() => void fetchAuditTrail(activeCase)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${auditTrailLoading ? 'animate-spin' : ''}`}
+                  />
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAuditTrailOpen(false)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/60 hover:text-slate-600"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="border-b border-slate-100 bg-white px-6 py-3">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input
+                  type="text"
+                  value={auditTrailSearch}
+                  onChange={(e) => setAuditTrailSearch(e.target.value)}
+                  placeholder="Filter this record's events by event type, actor, tier, or details…"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto">
+              {auditTrailLoading ? (
+                <div className="flex items-center justify-center gap-2 py-16 text-xs text-slate-500">
+                  <Loader2 className="h-4 w-4 animate-spin text-sky-600" />
+                  Loading audit logs for {activeCase.record_id}…
+                </div>
+              ) : auditTrailError ? (
+                <div className="m-6 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
+                  {auditTrailError}
+                </div>
+              ) : filteredAuditLogs.length === 0 ? (
+                <div className="px-6 py-16 text-center text-xs text-slate-500">
+                  {auditTrailLogs.length === 0
+                    ? `No audit logs recorded yet for ${activeCase.record_id}.`
+                    : 'No audit log events match your filter.'}
+                </div>
+              ) : (
+                <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
+                  <thead className="sticky top-0 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">ID</th>
+                      <th className="px-4 py-2.5">Event Type</th>
+                      <th className="px-4 py-2.5">Actor</th>
+                      <th className="px-4 py-2.5">Tier</th>
+                      <th className="px-4 py-2.5">Details</th>
+                      <th className="px-4 py-2.5">Timestamp</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredAuditLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-slate-50">
+                        <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[11px] text-slate-400">
+                          #{log.id}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5">
+                          <span className="inline-flex rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-800">
+                            {log.event_type}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 font-medium text-slate-800">
+                          {log.actor_username || 'system'}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[11px] text-slate-600">
+                          {log.source_tier || log.target_tier
+                            ? `${log.source_tier || '—'} → ${log.target_tier || '—'}`
+                            : '—'}
+                        </td>
+                        <td className="max-w-md px-4 py-2.5 text-slate-700">
+                          {log.details || '—'}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-[11px] text-slate-500">
+                          {formatDateTime(log.created_at)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-6 py-3">
+              <p className="text-[11px] text-slate-500">
+                Showing {filteredAuditLogs.length} of {auditTrailLogs.length} audit
+                event{auditTrailLogs.length === 1 ? '' : 's'} for{' '}
+                <span className="font-mono font-semibold text-slate-700">
+                  {activeCase.record_id}
+                </span>
+              </p>
+              <button
+                type="button"
+                onClick={() => setAuditTrailOpen(false)}
+                className="rounded-lg border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

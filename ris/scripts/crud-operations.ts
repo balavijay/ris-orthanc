@@ -667,7 +667,7 @@ function runCliDemo() {
       body_site: 'Brain',
       priority: 'Urgent',
       scheduled_station_ae_title: 'DAL_MR_02',
-      actor_username: 'doctor',
+      actor_username: 'daniel',
     },
     db
   );
@@ -707,7 +707,7 @@ function runCliDemo() {
       technologist_id: 'TECH-802',
       allergy_status: 'NKDA',
       pregnancy_screening_status: 'Negative',
-      actor_username: 'technologist',
+      actor_username: 'ravi',
     },
     db
   );
@@ -716,7 +716,7 @@ function runCliDemo() {
     {
       action: 'COMPLETE',
       technologist_id: 'TECH-802',
-      actor_username: 'technologist',
+      actor_username: 'ravi',
     },
     db
   );
@@ -734,7 +734,7 @@ function runCliDemo() {
       findings: 'No acute intracranial abnormality.',
       impression: 'Normal MRI Brain.',
       report_status: 'Final',
-      actor_username: 'radiologist',
+      actor_username: 'elena',
     },
     db
   );

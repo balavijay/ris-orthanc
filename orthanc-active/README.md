@@ -48,9 +48,9 @@ Viewer integration is enabled via `"PersistentVision": { "Enable": true }`. Brow
 | Username | Password | Role / Purpose |
 | :--- | :--- | :--- |
 | `admin` | `Admin@123` | Full PACS & RIS administrator |
-| `radiologist` | `Radio@123` | Diagnostic radiologist |
-| `doctor` | `Doctor@123` | Ordering / referring physician |
-| `technologist` | `Tech@123` | Imaging technologist |
+| `elena` | `Radio@123` | Diagnostic radiologist |
+| `daniel` | `Doctor@123` | Ordering / referring physician |
+| `ravi` | `Tech@123` | Imaging technologist |
 | `ris_service` | `RisSync@123` | Service account for RIS ↔ PACS & Peer transfers |
 
 ---
@@ -66,4 +66,4 @@ Viewer integration is enabled via `"PersistentVision": { "Enable": true }`. Brow
    curl.exe -u ris_service:RisSync@123 http://localhost:8042/system
    curl.exe -u ris_service:RisSync@123 http://localhost:8042/ris-sync/study-status/ACC-20261210-001
    ```
-3. **Inspect seeded studies in the browser:** Open `http://localhost:8042/ui/app/` (which redirects to `http://localhost:8042/login?next=...`), sign in with `admin` / `Admin@123` (or `radiologist` / `Radio@123`), and click **PersistentVision** on any study.
+3. **Inspect seeded studies in the browser:** Open `http://localhost:8042/ui/app/` (which redirects to `http://localhost:8042/login?next=...`), sign in with `admin` / `Admin@123` (or `elena` / `Radio@123`), and click **PersistentVision** on any study.

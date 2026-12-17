@@ -14,7 +14,7 @@ import type { Patient, RadiologyOrder } from '@/lib/types';
 import { upsertRadiologyReport } from '../../../../scripts/crud-operations';
 
 export async function GET(req: NextRequest) {
-  const auth = await requireAuth(req);
+  const auth = await requireAuth(req, ['ADMIN', 'DOCTOR', 'RADIOLOGIST']);
   if ('response' in auth) return auth.response;
 
   const { searchParams } = new URL(req.url);

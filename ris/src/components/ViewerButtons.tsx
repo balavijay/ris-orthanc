@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { ExternalLink, Eye, MonitorPlay } from 'lucide-react';
+import { ExternalLink, Eye } from 'lucide-react';
 import type { PacsTier, ViewerUrls } from '@/lib/types';
 
 export function ViewerButtons({
@@ -37,20 +37,6 @@ export function ViewerButtons({
         <Eye className={compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
         PersistentVision
       </a>
-      {viewerUrls.ohifViewerUrl && (
-        <a
-          href={viewerUrls.ohifViewerUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={`Open in OHIF Viewer (${pacsTier})`}
-          className={`inline-flex items-center gap-1 rounded-md bg-slate-800 font-semibold text-white shadow-sm transition hover:bg-slate-900 ${
-            compact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1.5 text-xs'
-          }`}
-        >
-          <MonitorPlay className={compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
-          OHIF
-        </a>
-      )}
       {showExplorer && viewerUrls.explorerUrl && (
         <a
           href={viewerUrls.explorerUrl}

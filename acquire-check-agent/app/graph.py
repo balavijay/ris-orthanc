@@ -790,7 +790,7 @@ def human_signoff_node(state: AcquireCheckState) -> dict[str, Any]:
     decision_input = interrupt(payload)
 
     decision = str(decision_input.get("decision") or "sign_off").strip().lower()
-    actor = str(decision_input.get("actor") or "technologist").strip()
+    actor = str(decision_input.get("actor") or "ravi").strip()
     actor_role = str(decision_input.get("actor_role") or "TECHNOLOGIST").strip().upper()
     notes = decision_input.get("notes")
 
@@ -1065,7 +1065,7 @@ class AcquireCheckWorkflowService:
         self,
         thread_id: str,
         decision: str,
-        actor: str = "technologist",
+        actor: str = "ravi",
         actor_role: str = "TECHNOLOGIST",
         notes: str | None = None,
     ) -> dict[str, Any]:

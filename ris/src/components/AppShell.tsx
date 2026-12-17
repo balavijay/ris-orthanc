@@ -103,7 +103,23 @@ export function AppShell({
             pathname === '/hl7' ||
             pathname.startsWith('/hl7/'))
         ? '/dashboard'
-        : null;
+        : user.role === 'TECHNOLOGIST' &&
+            (pathname === '/schedule' ||
+              pathname.startsWith('/schedule/') ||
+              pathname === '/reports' ||
+              pathname.startsWith('/reports/') ||
+              pathname === '/hl7' ||
+              pathname.startsWith('/hl7/'))
+          ? '/dashboard'
+          : user.role === 'RADIOLOGIST' &&
+              (pathname === '/schedule' ||
+                pathname.startsWith('/schedule/') ||
+                pathname === '/worklist' ||
+                pathname.startsWith('/worklist/') ||
+                pathname === '/hl7' ||
+                pathname.startsWith('/hl7/'))
+            ? '/dashboard'
+            : null;
 
   useEffect(() => {
     if (redirectTarget) {
@@ -128,6 +144,22 @@ export function AppShell({
     if (user.role === 'DOCTOR') {
       return (
         item.href !== '/schedule' &&
+        item.href !== '/hl7' &&
+        (!item.roles || item.roles.includes(user.role))
+      );
+    }
+    if (user.role === 'TECHNOLOGIST') {
+      return (
+        item.href !== '/schedule' &&
+        item.href !== '/reports' &&
+        item.href !== '/hl7' &&
+        (!item.roles || item.roles.includes(user.role))
+      );
+    }
+    if (user.role === 'RADIOLOGIST') {
+      return (
+        item.href !== '/schedule' &&
+        item.href !== '/worklist' &&
         item.href !== '/hl7' &&
         (!item.roles || item.roles.includes(user.role))
       );

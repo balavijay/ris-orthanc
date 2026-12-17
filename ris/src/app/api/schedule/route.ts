@@ -56,8 +56,6 @@ function collectRooms(
 export async function GET(req: NextRequest) {
   const auth = await requireAuth(req, [
     'ADMIN',
-    'TECHNOLOGIST',
-    'RADIOLOGIST',
     'SCHEDULING_COORDINATOR',
   ]);
   if ('response' in auth) return auth.response;
@@ -355,7 +353,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const auth = await requireAuth(req, ['ADMIN', 'TECHNOLOGIST', 'SCHEDULING_COORDINATOR']);
+  const auth = await requireAuth(req, ['ADMIN', 'SCHEDULING_COORDINATOR']);
   if ('response' in auth) return auth.response;
 
   try {

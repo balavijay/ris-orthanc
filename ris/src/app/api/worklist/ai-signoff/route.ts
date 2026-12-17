@@ -29,7 +29,7 @@ const VALID_DECISIONS: ReadonlySet<SignoffDecision> = new Set([
 ]);
 
 export async function POST(req: NextRequest) {
-  const auth = await requireAuth(req, ['ADMIN', 'TECHNOLOGIST', 'RADIOLOGIST']);
+  const auth = await requireAuth(req, ['ADMIN', 'TECHNOLOGIST']);
   if ('response' in auth) return auth.response;
 
   try {

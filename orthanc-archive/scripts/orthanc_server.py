@@ -981,7 +981,7 @@ LOGIN_HTML = r"""<!DOCTYPE html>
 
     <form id="loginForm" onsubmit="submitLogin(event)">
       <label for="username">Username</label>
-      <input id="username" name="username" autocomplete="username" placeholder="e.g. radiologist" required />
+      <input id="username" name="username" autocomplete="username" placeholder="e.g. elena" required />
 
       <label for="password">Password</label>
       <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Enter password" required />
@@ -998,21 +998,21 @@ LOGIN_HTML = r"""<!DOCTYPE html>
   <aside class="personas">
     <h2>Quick-Fill Clinical Accounts</h2>
     <p>Same credentials as the RIS Portal (`http://localhost:3006`). Click any persona to fill and sign in:</p>
-    <button type="button" class="persona-btn" onclick="quickLogin('radiologist','Radio@123')">
+    <button type="button" class="persona-btn" onclick="quickLogin('elena','Radio@123')">
       <div><div class="persona-role">RADIOLOGIST</div><div class="persona-name">Dr. Victor Sterling</div></div>
-      <div class="persona-creds">radiologist / Radio@123</div>
+      <div class="persona-creds">elena / Radio@123</div>
     </button>
     <button type="button" class="persona-btn" onclick="quickLogin('admin','Admin@123')">
       <div><div class="persona-role">ADMIN</div><div class="persona-name">Sarah Jenkins</div></div>
       <div class="persona-creds">admin / Admin@123</div>
     </button>
-    <button type="button" class="persona-btn" onclick="quickLogin('doctor','Doctor@123')">
+    <button type="button" class="persona-btn" onclick="quickLogin('daniel','Doctor@123')">
       <div><div class="persona-role">DOCTOR</div><div class="persona-name">Dr. Aris Thorne</div></div>
-      <div class="persona-creds">doctor / Doctor@123</div>
+      <div class="persona-creds">daniel / Doctor@123</div>
     </button>
-    <button type="button" class="persona-btn" onclick="quickLogin('technologist','Tech@123')">
+    <button type="button" class="persona-btn" onclick="quickLogin('ravi','Tech@123')">
       <div><div class="persona-role">TECHNOLOGIST</div><div class="persona-name">Alex Rivera</div></div>
-      <div class="persona-creds">technologist / Tech@123</div>
+      <div class="persona-creds">ravi / Tech@123</div>
     </button>
   </aside>
 </div>
@@ -1303,7 +1303,6 @@ function renderTables() {
         <td>
           <div class="actions">
             <a class="btn btn-primary" href="/persistent-vision/index.html?study=${encodeURIComponent(uid)}">PersistentVision</a>
-            <a class="btn" href="/ohif/viewer?StudyInstanceUIDs=${encodeURIComponent(uid)}">OHIF</a>
             ${peer ? `<button class="btn btn-peer" onclick="verifiedMove('${esc(s.ID)}','${esc(acc)}','${esc(peer)}')">${esc(peerLabel)}</button>` : ''}
             <button class="btn btn-danger" onclick="deleteStudy('${esc(s.ID)}','${esc(acc)}')">Delete</button>
           </div>

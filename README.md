@@ -33,9 +33,9 @@ All 4 clinical personas work identically across the RIS Portal and both Orthanc 
 | Username | Password | Role / Purpose | Full Name (in RIS) |
 | :--- | :--- | :--- | :--- |
 | `admin` | `Admin@123` | `ADMIN` — RIS & PACS Administrator | Sarah Jenkins (`ADM-001`) |
-| `radiologist` | `Radio@123` | `RADIOLOGIST` — Diagnostic Radiologist | Dr. Victor Sterling (`RAD-901`) |
-| `doctor` | `Doctor@123` | `DOCTOR` — Ordering / Attending Physician | Dr. Aris Thorne (`PRV-4410`) |
-| `technologist` | `Tech@123` | `TECHNOLOGIST` — Imaging Technologist | Alex Rivera, RT(R)(MR) (`TECH-802`) |
+| `elena` | `Radio@123` | `RADIOLOGIST` — Diagnostic Radiologist | Dr. Victor Sterling (`RAD-901`) |
+| `daniel` | `Doctor@123` | `DOCTOR` — Ordering / Attending Physician | Dr. Aris Thorne (`PRV-4410`) |
+| `ravi` | `Tech@123` | `TECHNOLOGIST` — Imaging Technologist | Alex Rivera, RT(R)(MR) (`TECH-802`) |
 | `ris_service` | `RisSync@123` | Service Account — RIS ↔ Orthanc & Peer Sync (PACS only) | — |
 
 ---
@@ -146,7 +146,7 @@ Expected seeded counts:
 
 ## Launching the Built-In PACS Explorer & PersistentVision DICOM Viewer
 
-1. Sign into the RIS Portal at **`http://localhost:3006`** (e.g., `radiologist` / `Radio@123` or `admin` / `Admin@123`).
+1. Sign into the RIS Portal at **`http://localhost:3006`** (e.g., `elena` / `Radio@123` or `admin` / `Admin@123`).
 2. Open **`/orders`**, **`/reports`**, or **`/pacs`**.
 3. For any order with `pacs_tier` = `ACTIVE` or `ARCHIVE`, click **PersistentVision**, **OHIF**, or **OE2**:
    - **Active Explorer UI:** `http://localhost:8042/ui/app/`
@@ -162,10 +162,10 @@ Expected seeded counts:
 
 With all 3 services running and seeded:
 
-1. Sign into the RIS Portal (`http://localhost:3006`) as **`admin`** (`Admin@123`) or **`radiologist`** (`Radio@123`).
+1. Sign into the RIS Portal (`http://localhost:3006`) as **`admin`** (`Admin@123`) or **`elena`** (`Radio@123`).
 2. Navigate to **`/pacs`** (PACS & Archive Manager) — confirm **Orthanc Active (`ORTHANC_ACTIVE`)** shows `29` studies and **Orthanc Archive (`ORTHANC_ARCHIVE`)** shows `10` studies (`zlib` compressed).
 3. Click **Move to Archive** on any `ACTIVE` study (you can also trigger this from the Explorer UI at `:8042/ui/app/`):
    - RIS locates the study on `orthanc-active`, invokes `POST /peers/archive/store` (`Synchronous: true`), verifies the destination study & instance count on `orthanc-archive`, deletes the local copy on `orthanc-active`, updates SQLite `pacs_tier = 'ARCHIVE'`, and writes a `PACS_VERIFIED_MOVE` entry in `audit_logs`.
    - Click **PersistentVision** / **OHIF** on the moved study to verify it now opens from `:8043`.
 4. Click **Restore to Active** on any `ARCHIVE` study to execute the reverse Verified Move back to `orthanc-active` (`:8042`).
-5. **RBAC check:** Sign in as `doctor` (`Doctor@123`) or `technologist` (`Tech@123`) — `/pacs` displays a read-only tier badge and `POST /api/pacs/transfer` enforces HTTP `403 Forbidden`.
+5. **RBAC check:** Sign in as `daniel` (`Doctor@123`) or `ravi` (`Tech@123`) — `/pacs` displays a read-only tier badge and `POST /api/pacs/transfer` enforces HTTP `403 Forbidden`.

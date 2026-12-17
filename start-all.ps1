@@ -198,5 +198,5 @@ Write-Host "  Project 3 (Orthanc Archive)       : http://localhost:8043/ui/app/ 
 Write-Host "  Project 4 (Order & Access Agent)  : http://127.0.0.1:8090/health   (LangGraph + FastAPI)"
 Write-Host "  Project 5 (Acquire & Check Agent) : http://127.0.0.1:8091/health   (LangGraph + FastAPI)"
 Write-Host ""
-Write-Host "Shared credentials: admin / Admin@123 | radiologist / Radio@123 | doctor / Doctor@123 | technologist / Tech@123"
+Write-Host "Shared credentials: admin / Admin@123 | elena / Radio@123 | daniel / Doctor@123 | ravi / Tech@123"
 Write-Host "Logs: $LogsDir   |   Stop all: .\stop-all.ps1"

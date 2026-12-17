@@ -8,7 +8,7 @@ import { getDb } from '@/lib/db';
 import { hydrateOrderRow, ORDER_WITH_CONTEXT_SELECT } from '@/lib/queries';
 
 export async function GET(req: NextRequest) {
-  const auth = await requireAuth(req);
+  const auth = await requireAuth(req, ['ADMIN', 'DOCTOR', 'TECHNOLOGIST']);
   if ('response' in auth) return auth.response;
 
   const { searchParams } = new URL(req.url);

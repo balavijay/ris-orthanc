@@ -14,9 +14,9 @@
   "RisWebhookUrl": "http://127.0.0.1:3006/api/pacs/webhook",
   "RegisteredUsers": {
     "admin": "Admin@123",
-    "radiologist": "Radio@123",
-    "doctor": "Doctor@123",
-    "technologist": "Tech@123",
+    "elena": "Radio@123",
+    "daniel": "Doctor@123",
+    "ravi": "Tech@123",
     "ris_service": "RisSync@123"
   },
   "OrthancExplorer2": {

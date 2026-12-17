@@ -11,7 +11,7 @@ import { getDb, writeAuditLog } from '@/lib/db';
 import type { Patient, RadiologyOrder } from '@/lib/types';
 
 export async function POST(req: NextRequest) {
-  const auth = await requireAuth(req, ['ADMIN', 'TECHNOLOGIST', 'RADIOLOGIST']);
+  const auth = await requireAuth(req, ['ADMIN', 'TECHNOLOGIST']);
   if ('response' in auth) return auth.response;
 
   try {

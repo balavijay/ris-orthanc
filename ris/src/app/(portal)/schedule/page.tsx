@@ -345,7 +345,6 @@ export default function SchedulePage() {
     currentUser?.role === 'SCHEDULING_COORDINATOR';
   const canArrive =
     currentUser?.role === 'ADMIN' ||
-    currentUser?.role === 'TECHNOLOGIST' ||
     currentUser?.role === 'SCHEDULING_COORDINATOR';
 
   const unscheduled = useMemo(
@@ -1404,7 +1403,7 @@ export default function SchedulePage() {
           </div>
           {!canArrive && (
             <span className="rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-              Arrival check-in enabled for ADMIN, TECHNOLOGIST &amp; Scheduling Coordinator
+              Arrival check-in enabled for ADMIN &amp; Scheduling Coordinator
             </span>
           )}
         </div>
@@ -1527,7 +1526,7 @@ export default function SchedulePage() {
                           title={
                             canArrive
                               ? 'Mark patient as arrived and dispatch ORM^O01'
-                              : 'Only ADMIN, TECHNOLOGIST, or Scheduling Coordinator can mark arrived'
+                              : 'Only ADMIN or Scheduling Coordinator can mark arrived'
                           }
                           className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
                         >
