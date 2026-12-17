@@ -17,7 +17,14 @@ import {
   X,
 } from 'lucide-react';
 import { RoleBadge, formatDateTime } from '@/components/ClinicalBadges';
+import { SortableHeader } from '@/components/SortableHeader';
 import { ToastStack, type ToastMessage } from '@/components/Toast';
+import {
+  compareSortValues,
+  toTimestamp,
+  useTableSort,
+  type SortValue,
+} from '@/lib/table-sort';
 import type {
   AppSettings,
   AuditLog,
@@ -31,6 +38,108 @@ interface EncounterWithPatient extends Encounter {
   patient_name: string;
 }
 
+type AdminUserSortKey =
+  | 'username'
+  | 'full_name'
+  | 'role'
+  | 'staff_id'
+  | 'department'
+  | 'actions';
+
+const ADMIN_USER_ACCESSORS: Record<
+  AdminUserSortKey,
+  (u: PublicUser) => SortValue
+> = {
+  username: (u) => u.username,
+  full_name: (u) => u.full_name,
+  role: (u) => u.role,
+  staff_id: (u) => u.provider_or_tech_id,
+  department: (u) => u.department,
+  actions: (u) => toTimestamp(u.created_at) ?? u.id,
+};
+
+const ADMIN_USER_DESC_FIRST_KEYS: readonly AdminUserSortKey[] = ['actions'];
+
+function defaultAdminUserComparator(a: PublicUser, b: PublicUser): number {
+  return (
+    compareSortValues(toTimestamp(a.created_at), toTimestamp(b.created_at), 'desc') ||
+    b.id - a.id
+  );
+}
+
+type AdminEncounterSortKey =
+  | 'encounter'
+  | 'patient'
+  | 'facility'
+  | 'payer'
+  | 'authorization'
+  | 'edit';
+
+const ADMIN_ENCOUNTER_ACCESSORS: Record<
+  AdminEncounterSortKey,
+  (enc: EncounterWithPatient) => SortValue
+> = {
+  encounter: (enc) => enc.encounter_id,
+  patient: (enc) => enc.patient_name,
+  facility: (enc) =>
+    `${enc.facility_name || ''} ${enc.patient_class || ''}`.trim(),
+  payer: (enc) => `${enc.payer_name || ''} ${enc.plan_name || ''}`.trim(),
+  authorization: (enc) =>
+    `${enc.authorization_status || 'Pending'} ${enc.authorization_number || ''}`.trim(),
+  edit: (enc) => toTimestamp(enc.encounter_start),
+};
+
+const ADMIN_ENCOUNTER_DESC_FIRST_KEYS: readonly AdminEncounterSortKey[] = [
+  'edit',
+];
+
+function defaultAdminEncounterComparator(
+  a: EncounterWithPatient,
+  b: EncounterWithPatient
+): number {
+  return (
+    compareSortValues(
+      toTimestamp(a.encounter_start),
+      toTimestamp(b.encounter_start),
+      'desc'
+    ) || compareSortValues(a.encounter_id, b.encounter_id, 'desc')
+  );
+}
+
+type AdminAuditSortKey =
+  | 'id'
+  | 'event_type'
+  | 'actor'
+  | 'accession'
+  | 'tier'
+  | 'details'
+  | 'time';
+
+const ADMIN_AUDIT_ACCESSORS: Record<
+  AdminAuditSortKey,
+  (l: AuditLog) => SortValue
+> = {
+  id: (l) => l.id,
+  event_type: (l) => l.event_type,
+  actor: (l) => l.actor_username || 'system',
+  accession: (l) => l.accession_number || l.record_id,
+  tier: (l) =>
+    l.source_tier || l.target_tier
+      ? `${l.source_tier || ''} -> ${l.target_tier || ''}`
+      : null,
+  details: (l) => l.details,
+  time: (l) => toTimestamp(l.created_at) ?? l.id,
+};
+
+const ADMIN_AUDIT_DESC_FIRST_KEYS: readonly AdminAuditSortKey[] = [
+  'id',
+  'time',
+];
+
+function defaultAdminAuditComparator(a: AuditLog, b: AuditLog): number {
+  return b.id - a.id;
+}
+
 export default function AdminPage() {
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -39,6 +148,43 @@ export default function AdminPage() {
   const [users, setUsers] = useState<PublicUser[]>([]);
   const [encounters, setEncounters] = useState<EncounterWithPatient[]>([]);
   const [logs, setLogs] = useState<AuditLog[]>([]);
+
+  const {
+    sortedRows: sortedUsers,
+    sortKey: userSortKey,
+    sortDirection: userSortDir,
+    onSort: onSortUsers,
+  } = useTableSort(users, {
+    accessors: ADMIN_USER_ACCESSORS,
+    initialKey: null,
+    defaultComparator: defaultAdminUserComparator,
+    descFirstKeys: ADMIN_USER_DESC_FIRST_KEYS,
+  });
+
+  const {
+    sortedRows: sortedEncounters,
+    sortKey: encSortKey,
+    sortDirection: encSortDir,
+    onSort: onSortEncounters,
+  } = useTableSort(encounters, {
+    accessors: ADMIN_ENCOUNTER_ACCESSORS,
+    initialKey: null,
+    defaultComparator: defaultAdminEncounterComparator,
+    descFirstKeys: ADMIN_ENCOUNTER_DESC_FIRST_KEYS,
+  });
+
+  const {
+    sortedRows: sortedLogs,
+    sortKey: logSortKey,
+    sortDirection: logSortDir,
+    onSort: onSortLogs,
+  } = useTableSort(logs, {
+    accessors: ADMIN_AUDIT_ACCESSORS,
+    initialKey: 'time',
+    initialDirection: 'desc',
+    defaultComparator: defaultAdminAuditComparator,
+    descFirstKeys: ADMIN_AUDIT_DESC_FIRST_KEYS,
+  });
 
   const [encSearch, setEncSearch] = useState('');
   const [editingEnc, setEditingEnc] = useState<EncounterWithPatient | null>(
@@ -78,6 +224,8 @@ export default function AdminPage() {
   // Integrations settings
   const [pacsUrlTemplate, setPacsUrlTemplate] = useState('');
   const [aiEndpointUrl, setAiEndpointUrl] = useState('');
+  const [orderAccessAgentUrl, setOrderAccessAgentUrl] = useState('');
+  const [acquireCheckAgentUrl, setAcquireCheckAgentUrl] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -128,6 +276,8 @@ export default function AdminPage() {
       const sj = (await sRes.json()) as AppSettings;
       setPacsUrlTemplate(sj.pacs_url_template ?? '');
       setAiEndpointUrl(sj.ai_endpoint_url ?? '');
+      setOrderAccessAgentUrl(sj.order_access_agent_url ?? '');
+      setAcquireCheckAgentUrl(sj.acquire_check_agent_url ?? '');
     }
   }, [currentUser, encSearch, logSearch, logTier]);
 
@@ -275,6 +425,8 @@ export default function AdminPage() {
         body: JSON.stringify({
           pacs_url_template: pacsUrlTemplate.trim(),
           ai_endpoint_url: aiEndpointUrl.trim(),
+          order_access_agent_url: orderAccessAgentUrl.trim(),
+          acquire_check_agent_url: acquireCheckAgentUrl.trim(),
         }),
       });
       const json = await res.json();
@@ -288,6 +440,8 @@ export default function AdminPage() {
       }
       setPacsUrlTemplate(json.pacs_url_template ?? '');
       setAiEndpointUrl(json.ai_endpoint_url ?? '');
+      setOrderAccessAgentUrl(json.order_access_agent_url ?? '');
+      setAcquireCheckAgentUrl(json.acquire_check_agent_url ?? '');
       pushToast({
         type: 'success',
         title: 'Integrations Configuration Saved',
@@ -295,6 +449,10 @@ export default function AdminPage() {
           json.pacs_url_template ? 'Custom URL' : 'Built-in PersistentVision'
         } · AI agent: ${
           json.ai_endpoint_url ? 'External Endpoint' : 'Built-in PersistAI RadAssist'
+        } · Order & Access Agent: ${
+          json.order_access_agent_url || 'http://127.0.0.1:8090'
+        } · Acquire & Check Agent: ${
+          json.acquire_check_agent_url || 'http://127.0.0.1:8091'
         }`,
       });
       loadAdminData();
@@ -432,6 +590,48 @@ export default function AdminPage() {
               <span className="font-semibold text-slate-700">PersistAI RadAssist</span> engine.
             </p>
           </div>
+
+          <div>
+            <label
+              htmlFor="cfg-order-access-agent-url"
+              className="mb-1 block font-semibold text-slate-700"
+            >
+              Order &amp; Access Agent URL (Project 4 LangGraph)
+            </label>
+            <input
+              id="cfg-order-access-agent-url"
+              type="text"
+              value={orderAccessAgentUrl}
+              onChange={(e) => setOrderAccessAgentUrl(e.target.value)}
+              placeholder="http://127.0.0.1:8090"
+              className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 focus:border-sky-600 focus:bg-white focus:outline-none"
+            />
+            <p className="mt-1.5 text-[11px] text-slate-500">
+              Base URL for the Project 4 LangGraph 3-agent Order &amp; Access microservice
+              (default <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-slate-800">http://127.0.0.1:8090</code>).
+            </p>
+          </div>
+
+          <div>
+            <label
+              htmlFor="cfg-acquire-check-agent-url"
+              className="mb-1 block font-semibold text-slate-700"
+            >
+              Acquire &amp; Check Agent URL (Project 5 LangGraph)
+            </label>
+            <input
+              id="cfg-acquire-check-agent-url"
+              type="text"
+              value={acquireCheckAgentUrl}
+              onChange={(e) => setAcquireCheckAgentUrl(e.target.value)}
+              placeholder="http://127.0.0.1:8091"
+              className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 focus:border-sky-600 focus:bg-white focus:outline-none"
+            />
+            <p className="mt-1.5 text-[11px] text-slate-500">
+              Base URL for the Project 5 LangGraph 3-agent Acquire &amp; Check microservice
+              (default <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-slate-800">http://127.0.0.1:8091</code>).
+            </p>
+          </div>
         </div>
       </form>
 
@@ -486,16 +686,59 @@ export default function AdminPage() {
               <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
                 <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                   <tr>
-                    <th className="px-4 py-2.5">Username</th>
-                    <th className="px-4 py-2.5">Full Name</th>
-                    <th className="px-4 py-2.5">Role</th>
-                    <th className="px-4 py-2.5">Staff ID</th>
-                    <th className="px-4 py-2.5">Department</th>
-                    <th className="px-4 py-2.5 text-right">Actions</th>
+                    <SortableHeader
+                      label="Username"
+                      columnKey="username"
+                      activeKey={userSortKey}
+                      direction={userSortDir}
+                      onSort={onSortUsers}
+                      className="px-4 py-2.5"
+                    />
+                    <SortableHeader
+                      label="Full Name"
+                      columnKey="full_name"
+                      activeKey={userSortKey}
+                      direction={userSortDir}
+                      onSort={onSortUsers}
+                      className="px-4 py-2.5"
+                    />
+                    <SortableHeader
+                      label="Role"
+                      columnKey="role"
+                      activeKey={userSortKey}
+                      direction={userSortDir}
+                      onSort={onSortUsers}
+                      className="px-4 py-2.5"
+                    />
+                    <SortableHeader
+                      label="Staff ID"
+                      columnKey="staff_id"
+                      activeKey={userSortKey}
+                      direction={userSortDir}
+                      onSort={onSortUsers}
+                      className="px-4 py-2.5"
+                    />
+                    <SortableHeader
+                      label="Department"
+                      columnKey="department"
+                      activeKey={userSortKey}
+                      direction={userSortDir}
+                      onSort={onSortUsers}
+                      className="px-4 py-2.5"
+                    />
+                    <SortableHeader
+                      label="Actions"
+                      columnKey="actions"
+                      activeKey={userSortKey}
+                      direction={userSortDir}
+                      onSort={onSortUsers}
+                      align="right"
+                      className="px-4 py-2.5 text-right"
+                    />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {users.map((u) => (
+                  {sortedUsers.map((u) => (
                     <tr key={u.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3 font-mono font-bold text-slate-900">
                         {u.username}
@@ -731,16 +974,59 @@ export default function AdminPage() {
               <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
                 <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                   <tr>
-                    <th className="px-4 py-3">Encounter</th>
-                    <th className="px-4 py-3">Patient</th>
-                    <th className="px-4 py-3">Facility & Class</th>
-                    <th className="px-4 py-3">Payer & Plan</th>
-                    <th className="px-4 py-3">Authorization</th>
-                    <th className="px-4 py-3 text-right">Edit</th>
+                    <SortableHeader
+                      label="Encounter"
+                      columnKey="encounter"
+                      activeKey={encSortKey}
+                      direction={encSortDir}
+                      onSort={onSortEncounters}
+                      className="px-4 py-3"
+                    />
+                    <SortableHeader
+                      label="Patient"
+                      columnKey="patient"
+                      activeKey={encSortKey}
+                      direction={encSortDir}
+                      onSort={onSortEncounters}
+                      className="px-4 py-3"
+                    />
+                    <SortableHeader
+                      label="Facility & Class"
+                      columnKey="facility"
+                      activeKey={encSortKey}
+                      direction={encSortDir}
+                      onSort={onSortEncounters}
+                      className="px-4 py-3"
+                    />
+                    <SortableHeader
+                      label="Payer & Plan"
+                      columnKey="payer"
+                      activeKey={encSortKey}
+                      direction={encSortDir}
+                      onSort={onSortEncounters}
+                      className="px-4 py-3"
+                    />
+                    <SortableHeader
+                      label="Authorization"
+                      columnKey="authorization"
+                      activeKey={encSortKey}
+                      direction={encSortDir}
+                      onSort={onSortEncounters}
+                      className="px-4 py-3"
+                    />
+                    <SortableHeader
+                      label="Edit"
+                      columnKey="edit"
+                      activeKey={encSortKey}
+                      direction={encSortDir}
+                      onSort={onSortEncounters}
+                      align="right"
+                      className="px-4 py-3 text-right"
+                    />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {encounters.map((enc) => (
+                  {sortedEncounters.map((enc) => (
                     <tr key={enc.encounter_id} className="hover:bg-slate-50">
                       <td className="px-4 py-3">
                         <p className="font-mono font-bold text-slate-900">
@@ -841,17 +1127,67 @@ export default function AdminPage() {
               <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
                 <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                   <tr>
-                    <th className="px-4 py-2.5">ID</th>
-                    <th className="px-4 py-2.5">Event Type</th>
-                    <th className="px-4 py-2.5">Actor</th>
-                    <th className="px-4 py-2.5">Accession / Record</th>
-                    <th className="px-4 py-2.5">Tier</th>
-                    <th className="px-4 py-2.5">Details</th>
-                    <th className="px-4 py-2.5 text-right">Time</th>
+                    <SortableHeader
+                      label="ID"
+                      columnKey="id"
+                      activeKey={logSortKey}
+                      direction={logSortDir}
+                      onSort={onSortLogs}
+                      className="px-4 py-2.5"
+                    />
+                    <SortableHeader
+                      label="Event Type"
+                      columnKey="event_type"
+                      activeKey={logSortKey}
+                      direction={logSortDir}
+                      onSort={onSortLogs}
+                      className="px-4 py-2.5"
+                    />
+                    <SortableHeader
+                      label="Actor"
+                      columnKey="actor"
+                      activeKey={logSortKey}
+                      direction={logSortDir}
+                      onSort={onSortLogs}
+                      className="px-4 py-2.5"
+                    />
+                    <SortableHeader
+                      label="Accession / Record"
+                      columnKey="accession"
+                      activeKey={logSortKey}
+                      direction={logSortDir}
+                      onSort={onSortLogs}
+                      className="px-4 py-2.5"
+                    />
+                    <SortableHeader
+                      label="Tier"
+                      columnKey="tier"
+                      activeKey={logSortKey}
+                      direction={logSortDir}
+                      onSort={onSortLogs}
+                      className="px-4 py-2.5"
+                    />
+                    <SortableHeader
+                      label="Details"
+                      columnKey="details"
+                      activeKey={logSortKey}
+                      direction={logSortDir}
+                      onSort={onSortLogs}
+                      className="px-4 py-2.5"
+                    />
+                    <SortableHeader
+                      label="Time"
+                      columnKey="time"
+                      activeKey={logSortKey}
+                      direction={logSortDir}
+                      onSort={onSortLogs}
+                      align="right"
+                      className="px-4 py-2.5 text-right"
+                    />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {logs.map((l) => (
+                  {sortedLogs.map((l) => (
                     <tr key={l.id}>
                       <td className="px-4 py-2.5 font-mono text-slate-400">
                         #{l.id}

@@ -2,13 +2,22 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
 import { getDb, writeAuditLog } from '@/lib/db';
 import { emitHl7Message } from '@/lib/hl7';
+import {
+  buildProject4OrderPayload,
+  getOccupiedSlots,
+  getPatientRecentOrders,
+  hydrateAiProposalRow,
+  proposeScheduleForOrder,
+  saveAiProposal,
+} from '@/lib/order-access-client';
 import { syncOrderToActiveMwl } from '@/lib/pacs-client';
 import {
   getOrderWithContextById,
   hydrateOrderRow,
   ORDER_WITH_CONTEXT_SELECT,
 } from '@/lib/queries';
-import type { Patient } from '@/lib/types';
+import { withFloorTag } from '@/lib/room-floors';
+import type { AiScheduleProposal, Encounter, Patient } from '@/lib/types';
 import { createRadiologyOrder } from '../../../../scripts/crud-operations';
 
 export async function GET(req: NextRequest) {
@@ -60,7 +69,7 @@ export async function GET(req: NextRequest) {
 
   const rows = db
     .prepare(
-      `${ORDER_WITH_CONTEXT_SELECT} ${whereClause} ORDER BY o.order_date_time DESC, o.record_id DESC`
+      `${ORDER_WITH_CONTEXT_SELECT} ${whereClause} ORDER BY o.order_date_time DESC, o.rowid DESC`
     )
     .all(...params) as Parameters<typeof hydrateOrderRow>[0][];
 
@@ -150,7 +159,9 @@ export async function POST(req: NextRequest) {
         accessibility_needs: body.accessibility_needs,
         transport_mode: body.transport_mode,
         scheduled_date_time: body.scheduled_date_time,
-        scheduled_location: body.scheduled_location,
+        scheduled_location: body.scheduled_location?.trim()
+          ? withFloorTag(body.scheduled_location.trim())
+          : withFloorTag(`${body.modality.trim().toUpperCase()} Suite 1`),
         scheduled_station_ae_title: body.scheduled_station_ae_title,
         protocol_name: body.protocol_name,
         actor_username: auth.user.username,
@@ -177,8 +188,42 @@ export async function POST(req: NextRequest) {
     });
 
     const hydrated = getOrderWithContextById(created.record_id);
+
+    // Non-blocking Project 4 AI scheduling proposal for unscheduled ('Ordered') orders
+    let aiProposal: AiScheduleProposal | null = null;
+    if (created.order_status === 'Ordered') {
+      try {
+        const encounter = db
+          .prepare('SELECT * FROM encounters WHERE encounter_id = ? LIMIT 1')
+          .get(created.encounter_id) as Encounter | undefined;
+        const result = await proposeScheduleForOrder({
+          order: buildProject4OrderPayload(created, patient, encounter),
+          occupied_slots: getOccupiedSlots(db),
+          patient_recent_orders: getPatientRecentOrders(
+            db,
+            created.mrn,
+            created.record_id
+          ),
+        });
+        if (result.ok && result.proposal) {
+          const saved = saveAiProposal(db, created, result.proposal);
+          writeAuditLog(db, {
+            event_type: 'AI_SCHEDULE_PROPOSED',
+            actor_username: auth.user.username,
+            record_id: created.record_id,
+            accession_number: created.accession_number,
+            study_instance_uid: created.study_instance_uid,
+            details: `Auto-proposed AI slot ${saved.proposed_date} ${saved.proposed_time} in ${saved.proposed_room} (${saved.proposed_ae_title}) on order creation`,
+          });
+          aiProposal = hydrateAiProposalRow(saved, hydrated ?? undefined);
+        }
+      } catch {
+        // Order creation must still succeed if Project 4 (:8090) is offline or fails
+      }
+    }
+
     return NextResponse.json(
-      { order: hydrated, mwlSync },
+      { order: hydrated, mwlSync, aiProposal },
       { status: 201 }
     );
   } catch (err) {

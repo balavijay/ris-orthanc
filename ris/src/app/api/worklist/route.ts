@@ -1,4 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  getAcquireCheckAgentHealth,
+  getAcquireCheckMapByRecordIds,
+} from '@/lib/acquire-check-client';
 import { requireAuth } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { hydrateOrderRow, ORDER_WITH_CONTEXT_SELECT } from '@/lib/queries';
@@ -72,8 +76,19 @@ export async function GET(req: NextRequest) {
     )
     .all() as Array<{ scheduled_station_ae_title: string }>;
 
+  const recordIds = rows.map((r) => r.record_id);
+  const acquireCheckMap = getAcquireCheckMapByRecordIds(db, recordIds);
+  const worklist = rows.map((row) => ({
+    ...hydrateOrderRow(row),
+    acquire_check: acquireCheckMap.get(row.record_id) ?? null,
+  }));
+  const acquireChecks = Object.fromEntries(acquireCheckMap.entries());
+  const agentHealth = await getAcquireCheckAgentHealth();
+
   return NextResponse.json({
-    worklist: rows.map(hydrateOrderRow),
+    worklist,
     aeTitles: aeTitles.map((r) => r.scheduled_station_ae_title),
+    acquireChecks,
+    agentHealth,
   });
 }

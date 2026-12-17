@@ -10,6 +10,7 @@ import {
 } from '../src/lib/date-utils';
 import { closeDb, createDbConnection, resolveDbPath } from '../src/lib/db';
 import { emitHl7Message } from '../src/lib/hl7';
+import { withFloorTag } from '../src/lib/room-floors';
 import type {
   Hl7MessageType,
   PacsTier,
@@ -279,6 +280,7 @@ async function main() {
 
   const runSeed = db.transaction(() => {
     db.exec(`
+      DELETE FROM ai_schedule_proposals;
       DELETE FROM audit_logs;
       DELETE FROM radiology_reports;
       DELETE FROM radiology_orders;
@@ -388,7 +390,10 @@ async function main() {
         referring_provider_id: str(row.Referring_Provider_ID),
         referring_provider_name: str(row.Referring_Provider_Name),
         scheduled_date_time: excelSerialToIsoDateTime(row.Scheduled_DateTime),
-        scheduled_location: str(row.Scheduled_Location),
+        scheduled_location: (() => {
+          const rawLoc = str(row.Scheduled_Location);
+          return rawLoc ? withFloorTag(rawLoc) : null;
+        })(),
         scheduled_station_ae_title: str(row.Scheduled_Station_AE_Title),
         scheduled_procedure_step_id: str(row.Scheduled_Procedure_Step_ID),
         sps_status: str(row.SPS_Status),
@@ -452,6 +457,7 @@ async function main() {
     `);
     insertSetting.run('pacs_url_template', '', seedNow);
     insertSetting.run('ai_endpoint_url', '', seedNow);
+    insertSetting.run('order_access_agent_url', 'http://127.0.0.1:8090', seedNow);
 
     const hl7Count = (
       db.prepare('SELECT COUNT(*) AS cnt FROM hl7_messages').get() as {

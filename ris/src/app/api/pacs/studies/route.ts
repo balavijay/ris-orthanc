@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
 
   const rows = db
     .prepare(
-      `${ORDER_WITH_CONTEXT_SELECT} ${whereClause} ORDER BY o.pacs_tier ASC, o.order_date_time DESC`
+      `${ORDER_WITH_CONTEXT_SELECT} ${whereClause} ORDER BY o.order_date_time DESC, o.last_updated_date_time DESC, o.rowid DESC`
     )
     .all(...params) as Parameters<typeof hydrateOrderRow>[0][];
 

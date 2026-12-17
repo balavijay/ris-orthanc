@@ -164,6 +164,7 @@ export interface RadiologyOrderWithContext extends RadiologyOrder {
   critical_finding_flag: number | null;
   signed_date_time: string | null;
   ai_draft?: AiDraft | null;
+  acquire_check?: AcquireCheckRecord | null;
   viewer_urls: ViewerUrls;
 }
 
@@ -208,6 +209,7 @@ export interface RadiologyReportWithContext extends RadiologyReport {
   contrast_planned: string | null;
   performed_end_date_time: string | null;
   ai_draft?: AiDraft | null;
+  acquire_check?: AcquireCheckRecord | null;
   viewer_urls: ViewerUrls;
 }
 
@@ -256,6 +258,260 @@ export interface Hl7Message {
 export interface AppSettings {
   pacs_url_template: string;
   ai_endpoint_url: string;
+  order_access_agent_url: string;
+  acquire_check_agent_url: string;
+}
+
+export interface AcquireCheckAgentHealth {
+  online: boolean;
+  url: string;
+  service?: string | null;
+  port?: number | null;
+  llm_mode?: 'openai' | 'rules_fallback' | 'rules' | string | null;
+  llm_model?: string | null;
+  openai_configured?: boolean;
+  checkpointer?: string | null;
+  pending_signoffs?: number | null;
+  protocol_count?: number | null;
+  drl_count?: number | null;
+  error: string | null;
+}
+
+export interface ProtocolSupportResult {
+  recommended_protocol_id: string;
+  recommended_protocol_name: string;
+  alternative_protocol_id?: string | null;
+  alternative_protocol_name?: string | null;
+  reason: string;
+  patient_adjustments: string[];
+  scanner_compatible: boolean;
+  scanner_note?: string;
+  radiologist_approval_required: boolean;
+  approval_status: 'not_required' | 'pending' | 'approved' | 'rejected' | string;
+  approved_by?: string | null;
+  approved_at?: string | null;
+  expected_series_count?: number;
+  expected_min_images?: number;
+  contrast_required?: boolean;
+}
+
+export interface AcquisitionQcResult {
+  result: 'PASS' | 'WARN' | 'FAIL' | string;
+  expected_series_count: number;
+  actual_series_count: number;
+  expected_min_images: number;
+  actual_images: number;
+  completeness_ok: boolean;
+  header_consistency_ok: boolean;
+  issues: string[];
+  repeat_requested: boolean;
+  repeat_reason?: string | null;
+  scanner_fault_suspected: boolean;
+  qc_notes_for_reader: string;
+  protocol_used?: string | null;
+}
+
+export interface DoseStewardshipResult {
+  modality: string;
+  ionizing: boolean;
+  ctdivol_mgy?: number | null;
+  dlp_mgycm?: number | null;
+  dap_gycm2?: number | null;
+  drl_ctdivol_mgy?: number | null;
+  drl_dlp_mgycm?: number | null;
+  drl_dap_gycm2?: number | null;
+  percent_of_drl?: number | null;
+  cumulative_dlp_mgycm?: number | null;
+  contrast_used: boolean;
+  contrast_status: string;
+  alert: boolean;
+  alert_reasons: string[];
+  alert_reason?: string | null;
+  review_required: boolean;
+  summary: string;
+}
+
+export interface AcquireStage3Handoff {
+  ready_for_reading: boolean;
+  protocol_used?: string | null;
+  protocol_name?: string | null;
+  series_count?: number | null;
+  images_acquired?: number | null;
+  qc_result?: string | null;
+  qc_notes?: string | null;
+  dose_alert?: boolean;
+  hold_reason?: string | null;
+  [key: string]: unknown;
+}
+
+export interface AcquireStage6Handoff {
+  scanner_fault_suspected: boolean;
+  station_ae?: string | null;
+  station_ae_title?: string | null;
+  fault_details?: string | null;
+  repeated_artifacts?: boolean;
+  modality?: string | null;
+  reason?: string | null;
+  recommended_action?: string | null;
+  [key: string]: unknown;
+}
+
+export interface AcquireHandoffs {
+  stage3_reading?: AcquireStage3Handoff | null;
+  stage6_equipment?: AcquireStage6Handoff | null;
+}
+
+export type AcquireCheckStatus =
+  | 'PROTOCOL_ONLY'
+  | 'PENDING_SIGNOFF'
+  | 'SIGNED_OFF'
+  | 'REPEAT_REQUESTED'
+  | 'ESCALATED';
+
+export interface AcquireCheckPayload {
+  thread_id?: string | null;
+  record_id: string;
+  accession_number: string;
+  status: AcquireCheckStatus | string;
+  llm_mode?: 'openai' | 'rules_fallback' | string;
+  llm_model?: string | null;
+  protocol_support: ProtocolSupportResult;
+  acquisition_qc?: AcquisitionQcResult | null;
+  dose_stewardship?: DoseStewardshipResult | null;
+  handoffs?: AcquireHandoffs | null;
+  ready_for_reading?: boolean;
+  decision_record?: Record<string, unknown> | null;
+  audit_trace: Array<string | AiScheduleAuditTraceEntry>;
+}
+
+export interface AcquireCheckRecord {
+  id: number;
+  record_id: string;
+  accession_number: string;
+  thread_id: string | null;
+  status: AcquireCheckStatus;
+  recommended_protocol_id: string | null;
+  recommended_protocol_name: string | null;
+  radiologist_approval_required: number;
+  protocol_approval_status: string | null;
+  qc_result: string | null;
+  repeat_requested: number;
+  dose_alert: number;
+  dlp_mgycm: number | null;
+  drl_dlp_mgycm: number | null;
+  percent_of_drl: number | null;
+  payload_json: string;
+  payload?: AcquireCheckPayload | null;
+  signed_off_by: string | null;
+  signed_off_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OrderAccessAgentHealth {
+  online: boolean;
+  url: string;
+  service?: string | null;
+  port?: number | null;
+  llm_mode?: 'openai' | 'rules_fallback' | 'rules' | string | null;
+  llm_model?: string | null;
+  openai_configured?: boolean;
+  checkpointer?: string | null;
+  pending_proposals?: number | null;
+  resource_count?: number | null;
+  error: string | null;
+}
+
+export interface AiScheduleSlotOption {
+  date: string;
+  time: string;
+  room: string;
+  ae_title: string;
+  floor: string;
+  score: number;
+  rationale: string;
+}
+
+export interface AiScheduleCompleteness {
+  status: 'complete' | 'incomplete' | 'invalid' | string;
+  acr_appropriateness_score: number;
+  missing_items: string[];
+  duplicate_warnings: string[];
+  prior_auth_required: boolean;
+  auth_status: string;
+  referrer_query: string | null;
+  summary: string;
+}
+
+export interface AiScheduleReminderItem {
+  offset_hours?: number;
+  timing?: string;
+  channel: string;
+  scheduled_for?: string;
+  status: string;
+  message?: string;
+}
+
+export interface AiSchedulePreparation {
+  readiness_status: 'ready' | 'at_risk' | 'not_ready' | string;
+  prep_instructions: string[];
+  outstanding_items: string[];
+  contrast_premed_required: boolean;
+  escalation_required: boolean;
+  reminder_schedule: AiScheduleReminderItem[];
+}
+
+export interface AiScheduleAuditTraceEntry {
+  node?: string;
+  agent?: string;
+  timestamp?: string;
+  action?: string;
+  summary?: string;
+  details?: string;
+  [key: string]: unknown;
+}
+
+export interface AiScheduleProposalPayload {
+  thread_id: string;
+  record_id: string;
+  accession_number: string;
+  status: 'PENDING_CONFIRMATION' | 'CONFIRMED' | 'REJECTED' | string;
+  llm_mode?: string;
+  llm_model?: string | null;
+  completeness: AiScheduleCompleteness;
+  proposed_slot: AiScheduleSlotOption;
+  alternative_slots: AiScheduleSlotOption[];
+  preparation: AiSchedulePreparation;
+  audit_trace: Array<string | AiScheduleAuditTraceEntry>;
+}
+
+export type AiScheduleProposalStatus =
+  | 'PENDING_CONFIRMATION'
+  | 'CONFIRMED'
+  | 'REJECTED';
+
+export interface AiScheduleProposal {
+  id: number;
+  record_id: string;
+  accession_number: string;
+  thread_id: string;
+  status: AiScheduleProposalStatus;
+  proposed_date: string;
+  proposed_time: string;
+  proposed_room: string;
+  proposed_ae_title: string;
+  proposed_floor: string | null;
+  completeness_status: string | null;
+  readiness_status: string | null;
+  confidence_score: number;
+  rationale: string | null;
+  payload_json: string;
+  payload?: AiScheduleProposalPayload | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  order?: RadiologyOrderWithContext;
 }
 
 export interface ScheduleRoom {
@@ -271,6 +527,8 @@ export interface ScheduleResponse {
   rooms: ScheduleRoom[];
   allRooms: ScheduleRoom[];
   availableDates: Array<{ date: string; count: number }>;
+  aiProposals: AiScheduleProposal[];
+  agentHealth: OrderAccessAgentHealth;
 }
 
 export interface AuditLog {

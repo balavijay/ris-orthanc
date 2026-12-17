@@ -4,11 +4,14 @@ import { nowIso } from '@/lib/date-utils';
 import { getDb, writeAuditLog } from '@/lib/db';
 import type { AppSettings } from '@/lib/types';
 
+const DEFAULT_ORDER_ACCESS_AGENT_URL = 'http://127.0.0.1:8090';
+const DEFAULT_ACQUIRE_CHECK_AGENT_URL = 'http://127.0.0.1:8091';
+
 function readSettings(): AppSettings {
   const db = getDb();
   const rows = db
     .prepare(
-      "SELECT key, value FROM app_settings WHERE key IN ('pacs_url_template', 'ai_endpoint_url')"
+      "SELECT key, value FROM app_settings WHERE key IN ('pacs_url_template', 'ai_endpoint_url', 'order_access_agent_url', 'acquire_check_agent_url')"
     )
     .all() as Array<{ key: string; value: string }>;
 
@@ -16,6 +19,10 @@ function readSettings(): AppSettings {
   return {
     pacs_url_template: map.get('pacs_url_template') ?? '',
     ai_endpoint_url: map.get('ai_endpoint_url') ?? '',
+    order_access_agent_url:
+      map.get('order_access_agent_url')?.trim() || DEFAULT_ORDER_ACCESS_AGENT_URL,
+    acquire_check_agent_url:
+      map.get('acquire_check_agent_url')?.trim() || DEFAULT_ACQUIRE_CHECK_AGENT_URL,
   };
 }
 
@@ -60,13 +67,25 @@ export async function PUT(req: NextRequest) {
         ts
       );
     }
+    if (body.order_access_agent_url !== undefined) {
+      const cleaned =
+        String(body.order_access_agent_url).trim().replace(/\/+$/, '') ||
+        DEFAULT_ORDER_ACCESS_AGENT_URL;
+      upsert.run('order_access_agent_url', cleaned, auth.user.username, ts);
+    }
+    if (body.acquire_check_agent_url !== undefined) {
+      const cleaned =
+        String(body.acquire_check_agent_url).trim().replace(/\/+$/, '') ||
+        DEFAULT_ACQUIRE_CHECK_AGENT_URL;
+      upsert.run('acquire_check_agent_url', cleaned, auth.user.username, ts);
+    }
 
     const updated = readSettings();
 
     writeAuditLog(db, {
       event_type: 'SETTINGS_UPDATED',
       actor_username: auth.user.username,
-      details: `Updated integration settings (pacs_url_template=${updated.pacs_url_template ? 'configured' : 'default'}, ai_endpoint_url=${updated.ai_endpoint_url ? 'configured' : 'simulated'})`,
+      details: `Updated integration settings (pacs_url_template=${updated.pacs_url_template ? 'configured' : 'default'}, ai_endpoint_url=${updated.ai_endpoint_url ? 'configured' : 'simulated'}, order_access_agent_url=${updated.order_access_agent_url}, acquire_check_agent_url=${updated.acquire_check_agent_url})`,
     });
 
     return NextResponse.json(updated);

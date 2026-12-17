@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getAcquireCheckMapByRecordIds } from '@/lib/acquire-check-client';
 import { requireAuth } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { emitHl7Message } from '@/lib/hl7';
@@ -105,13 +106,16 @@ export async function GET(req: NextRequest) {
     ])
   );
   const draftMap = getAiDraftMapByRecordIds(db, recordIds);
+  const acquireCheckMap = getAcquireCheckMapByRecordIds(db, recordIds);
 
-  const reports = rawReports.map((r) =>
-    hydrateReportRow(r, draftMap.get(r.record_id) ?? null)
-  );
+  const reports = rawReports.map((r) => ({
+    ...hydrateReportRow(r, draftMap.get(r.record_id) ?? null),
+    acquire_check: acquireCheckMap.get(r.record_id) ?? null,
+  }));
   const pendingOrders = rawPendingOrders.map((o) => ({
     ...hydrateOrderRow(o),
     ai_draft: draftMap.get(o.record_id) ?? null,
+    acquire_check: acquireCheckMap.get(o.record_id) ?? null,
   }));
 
   return NextResponse.json({

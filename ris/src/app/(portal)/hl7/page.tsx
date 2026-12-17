@@ -14,7 +14,13 @@ import {
   X,
 } from 'lucide-react';
 import { formatDateTime } from '@/components/ClinicalBadges';
+import { SortableHeader } from '@/components/SortableHeader';
 import { ToastStack, type ToastMessage } from '@/components/Toast';
+import {
+  toTimestamp,
+  useTableSort,
+  type SortValue,
+} from '@/lib/table-sort';
 import type { Hl7Message } from '@/lib/types';
 
 interface Hl7Counts {
@@ -66,6 +72,33 @@ function splitHl7Segments(raw: string): string[] {
     .filter(Boolean);
 }
 
+type Hl7SortKey =
+  | 'id'
+  | 'timestamp'
+  | 'msg_type'
+  | 'accession'
+  | 'mrn'
+  | 'actor'
+  | 'ack_status'
+  | 'actions';
+
+const HL7_SORT_ACCESSORS: Record<Hl7SortKey, (m: Hl7Message) => SortValue> = {
+  id: (m) => m.id,
+  timestamp: (m) => toTimestamp(m.created_at) ?? m.id,
+  msg_type: (m) => m.msg_type,
+  accession: (m) => m.accession_number,
+  mrn: (m) => m.mrn,
+  actor: (m) => m.actor_username || 'system',
+  ack_status: (m) => m.ack_status,
+  actions: (m) => (m.ack_status.startsWith('AE') ? 'Resend' : 'View Raw HL7'),
+};
+
+const HL7_DESC_FIRST_KEYS: readonly Hl7SortKey[] = ['id', 'timestamp'];
+
+function defaultHl7Comparator(a: Hl7Message, b: Hl7Message): number {
+  return b.id - a.id;
+}
+
 export default function Hl7Page() {
   const [messages, setMessages] = useState<Hl7Message[]>([]);
   const [counts, setCounts] = useState<Hl7Counts>({
@@ -81,6 +114,19 @@ export default function Hl7Page() {
 
   const [selectedMessage, setSelectedMessage] = useState<Hl7Message | null>(null);
   const [resendingId, setResendingId] = useState<number | null>(null);
+
+  const {
+    sortedRows: sortedMessages,
+    sortKey,
+    sortDirection,
+    onSort,
+  } = useTableSort(messages, {
+    accessors: HL7_SORT_ACCESSORS,
+    initialKey: 'timestamp',
+    initialDirection: 'desc',
+    defaultComparator: defaultHl7Comparator,
+    descFirstKeys: HL7_DESC_FIRST_KEYS,
+  });
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
@@ -288,18 +334,75 @@ export default function Hl7Page() {
             <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
               <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                 <tr>
-                  <th className="px-4 py-2.5">ID</th>
-                  <th className="px-4 py-2.5">Timestamp</th>
-                  <th className="px-4 py-2.5">Message Type</th>
-                  <th className="px-4 py-2.5">Accession</th>
-                  <th className="px-4 py-2.5">MRN</th>
-                  <th className="px-4 py-2.5">Actor</th>
-                  <th className="px-4 py-2.5">ACK Status</th>
-                  <th className="px-4 py-2.5 text-right">Actions</th>
+                  <SortableHeader
+                    label="ID"
+                    columnKey="id"
+                    activeKey={sortKey}
+                    direction={sortDirection}
+                    onSort={onSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableHeader
+                    label="Timestamp"
+                    columnKey="timestamp"
+                    activeKey={sortKey}
+                    direction={sortDirection}
+                    onSort={onSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableHeader
+                    label="Message Type"
+                    columnKey="msg_type"
+                    activeKey={sortKey}
+                    direction={sortDirection}
+                    onSort={onSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableHeader
+                    label="Accession"
+                    columnKey="accession"
+                    activeKey={sortKey}
+                    direction={sortDirection}
+                    onSort={onSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableHeader
+                    label="MRN"
+                    columnKey="mrn"
+                    activeKey={sortKey}
+                    direction={sortDirection}
+                    onSort={onSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableHeader
+                    label="Actor"
+                    columnKey="actor"
+                    activeKey={sortKey}
+                    direction={sortDirection}
+                    onSort={onSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableHeader
+                    label="ACK Status"
+                    columnKey="ack_status"
+                    activeKey={sortKey}
+                    direction={sortDirection}
+                    onSort={onSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableHeader
+                    label="Actions"
+                    columnKey="actions"
+                    activeKey={sortKey}
+                    direction={sortDirection}
+                    onSort={onSort}
+                    align="right"
+                    className="px-4 py-2.5 text-right"
+                  />
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {messages.map((m) => {
+                {sortedMessages.map((m) => {
                   const isError = m.ack_status.startsWith('AE');
                   return (
                     <tr key={m.id} className="hover:bg-slate-50">

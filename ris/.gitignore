@@ -28,6 +28,4 @@ yarn-error.log*
 next-env.d.ts
 
 # SQLite database artifacts
-/data/*.db
-/data/*.db-wal
-/data/*.db-shm
+

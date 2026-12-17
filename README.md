@@ -62,6 +62,7 @@ From the repository root (`d:\code\gig\ris-orthanc`):
    # RIS Node.js dependencies, SQLite schema & seed, and Next.js build
    cd ris
    Copy-Item .env.example .env.local -ErrorAction SilentlyContinue
+   npm.cmd install better-sqlite3
    npm.cmd install
    npm.cmd run db:init
    npm.cmd run db:seed

@@ -3,9 +3,22 @@ import { requireAuth } from '@/lib/auth';
 import { nowIso } from '@/lib/date-utils';
 import { getDb, writeAuditLog } from '@/lib/db';
 import { emitHl7Message } from '@/lib/hl7';
+import {
+  getAgentHealth,
+  hydrateAiProposalRow,
+  sendAgentDecision,
+  type RawAiProposalRow,
+} from '@/lib/order-access-client';
 import { syncOrderToActiveMwl } from '@/lib/pacs-client';
 import { hydrateOrderRow, ORDER_WITH_CONTEXT_SELECT } from '@/lib/queries';
-import type { Patient, RadiologyOrder, ScheduleRoom } from '@/lib/types';
+import { stripFloorTag, withFloorTag } from '@/lib/room-floors';
+import type {
+  AiScheduleProposal,
+  Patient,
+  RadiologyOrder,
+  RadiologyOrderWithContext,
+  ScheduleRoom,
+} from '@/lib/types';
 
 function collectRooms(
   rows: Array<{
@@ -63,9 +76,7 @@ export async function GET(req: NextRequest) {
       `${ORDER_WITH_CONTEXT_SELECT}
        WHERE (o.order_status = 'Ordered' OR o.scheduled_date_time IS NULL OR TRIM(o.scheduled_date_time) = '')
          AND o.order_status != 'Cancelled'
-       ORDER BY
-         CASE o.priority WHEN 'STAT' THEN 1 WHEN 'Urgent' THEN 2 ELSE 3 END ASC,
-         o.order_date_time DESC`
+       ORDER BY o.order_date_time DESC, o.rowid DESC`
     )
     .all() as Parameters<typeof hydrateOrderRow>[0][];
 
@@ -74,7 +85,7 @@ export async function GET(req: NextRequest) {
       `${ORDER_WITH_CONTEXT_SELECT}
        WHERE substr(o.scheduled_date_time, 1, 10) = ?
          AND o.order_status != 'Cancelled'
-       ORDER BY o.scheduled_date_time ASC, o.record_id ASC`
+       ORDER BY o.scheduled_date_time DESC, o.rowid DESC`
     )
     .all(date) as Parameters<typeof hydrateOrderRow>[0][];
 
@@ -112,13 +123,55 @@ export async function GET(req: NextRequest) {
   );
   const allRooms = collectRooms(allRoomRows);
 
+  const pendingProposalRows = db
+    .prepare(
+      `SELECT *
+       FROM ai_schedule_proposals
+       WHERE status = 'PENDING_CONFIRMATION'
+       ORDER BY proposed_date ASC, proposed_time ASC, id DESC`
+    )
+    .all() as RawAiProposalRow[];
+
+  const proposalOrderMap = new Map<string, RadiologyOrderWithContext>();
+  const unscheduledHydrated = rawUnscheduled.map(hydrateOrderRow);
+  for (const ord of unscheduledHydrated) {
+    proposalOrderMap.set(ord.record_id, ord);
+  }
+  const missingOrderIds = Array.from(
+    new Set(
+      pendingProposalRows
+        .map((r) => r.record_id)
+        .filter((id) => !proposalOrderMap.has(id))
+    )
+  );
+  if (missingOrderIds.length > 0) {
+    const placeholders = missingOrderIds.map(() => '?').join(',');
+    const extraOrders = db
+      .prepare(
+        `${ORDER_WITH_CONTEXT_SELECT} WHERE o.record_id IN (${placeholders})`
+      )
+      .all(...missingOrderIds) as Parameters<typeof hydrateOrderRow>[0][];
+    for (const row of extraOrders) {
+      const hydrated = hydrateOrderRow(row);
+      proposalOrderMap.set(hydrated.record_id, hydrated);
+    }
+  }
+
+  const aiProposals: AiScheduleProposal[] = pendingProposalRows.map((row) =>
+    hydrateAiProposalRow(row, proposalOrderMap.get(row.record_id))
+  );
+
+  const agentHealth = await getAgentHealth();
+
   return NextResponse.json({
     date,
-    unscheduled: rawUnscheduled.map(hydrateOrderRow),
+    unscheduled: unscheduledHydrated,
     dayOrders,
     rooms,
     allRooms,
     availableDates,
+    aiProposals,
+    agentHealth,
   });
 }
 
@@ -167,6 +220,8 @@ export async function POST(req: NextRequest) {
     const hhmm = time.slice(0, 5);
     const scheduledDateTime = `${date}T${hhmm}:00`;
     const slotPrefix = `${date}T${hhmm}`;
+    const normalizedRoom = withFloorTag(room);
+    const baseRoom = stripFloorTag(room);
     const aeTitle =
       body.ae_title?.trim() ||
       existing.scheduled_station_ae_title ||
@@ -179,17 +234,17 @@ export async function POST(req: NextRequest) {
          WHERE record_id != ?
            AND order_status != 'Cancelled'
            AND substr(scheduled_date_time, 1, 16) = ?
-           AND (scheduled_location = ? OR scheduled_station_ae_title = ?)
+           AND (scheduled_location = ? OR scheduled_location = ? OR scheduled_station_ae_title = ?)
          LIMIT 1`
       )
-      .get(recordId, slotPrefix, room, aeTitle) as
+      .get(recordId, slotPrefix, normalizedRoom, baseRoom, aeTitle) as
       | { record_id: string; accession_number: string }
       | undefined;
 
     if (conflict) {
       return NextResponse.json(
         {
-          error: `Time slot conflict: ${room} (${aeTitle}) is already booked at ${hhmm} on ${date} (${conflict.accession_number})`,
+          error: `Time slot conflict: ${normalizedRoom} (${aeTitle}) is already booked at ${hhmm} on ${date} (${conflict.accession_number})`,
         },
         { status: 409 }
       );
@@ -205,7 +260,48 @@ export async function POST(req: NextRequest) {
            sps_status = 'SCHEDULED',
            last_updated_date_time = ?
        WHERE record_id = ?`
-    ).run(scheduledDateTime, room, aeTitle, ts, recordId);
+    ).run(scheduledDateTime, normalizedRoom, aeTitle, ts, recordId);
+
+    // Supersede any pending AI proposal for this order when manually scheduled
+    const pendingProposals = db
+      .prepare(
+        `SELECT id, thread_id, proposed_date, proposed_time, proposed_room, proposed_ae_title
+         FROM ai_schedule_proposals
+         WHERE record_id = ? AND status = 'PENDING_CONFIRMATION'`
+      )
+      .all(recordId) as Array<{
+      id: number;
+      thread_id: string;
+      proposed_date: string;
+      proposed_time: string;
+      proposed_room: string;
+      proposed_ae_title: string;
+    }>;
+
+    for (const pending of pendingProposals) {
+      const matchedExactSlot =
+        pending.proposed_date === date &&
+        pending.proposed_time.slice(0, 5) === hhmm &&
+        (withFloorTag(pending.proposed_room) === normalizedRoom ||
+          pending.proposed_ae_title === aeTitle);
+      const nextStatus = matchedExactSlot ? 'CONFIRMED' : 'REJECTED';
+      db.prepare(
+        `UPDATE ai_schedule_proposals
+         SET status = ?,
+             reviewed_by = ?,
+             reviewed_at = ?,
+             updated_at = ?
+         WHERE id = ?`
+      ).run(nextStatus, auth.user.username, ts, ts, pending.id);
+
+      void sendAgentDecision(pending.thread_id, {
+        decision: matchedExactSlot ? 'confirm' : 'reject',
+        actor: auth.user.username,
+        notes: matchedExactSlot
+          ? 'Confirmed via manual schedule'
+          : `Superseded by manual schedule at ${date} ${hhmm} in ${normalizedRoom}`,
+      });
+    }
 
     const updatedOrder = db
       .prepare('SELECT * FROM radiology_orders WHERE record_id = ? LIMIT 1')
@@ -220,7 +316,7 @@ export async function POST(req: NextRequest) {
       record_id: recordId,
       accession_number: updatedOrder.accession_number,
       study_instance_uid: updatedOrder.study_instance_uid,
-      details: `Scheduled ${updatedOrder.accession_number} at ${scheduledDateTime} in ${room} (${aeTitle})`,
+      details: `Scheduled ${updatedOrder.accession_number} at ${scheduledDateTime} in ${normalizedRoom} (${aeTitle})`,
     });
 
     const hl7 = emitHl7Message(db, {

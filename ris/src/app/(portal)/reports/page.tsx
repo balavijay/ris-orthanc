@@ -34,6 +34,7 @@ import {
 import { ToastStack, type ToastMessage } from '@/components/Toast';
 import { ViewerButtons } from '@/components/ViewerButtons';
 import type {
+  AcquireCheckRecord,
   AiDraft,
   PatientDetailResponse,
   RadiologyOrderWithContext,
@@ -156,6 +157,133 @@ function severityBadgeClass(severity: string): string {
   if (s === 'high') return 'bg-amber-100 text-amber-900 ring-amber-300';
   if (s === 'moderate') return 'bg-sky-100 text-sky-900 ring-sky-300';
   return 'bg-emerald-50 text-emerald-800 ring-emerald-200';
+}
+
+function AcquireCheckHandoffBadges({
+  acquireCheck,
+  compact = false,
+}: {
+  acquireCheck?: AcquireCheckRecord | null;
+  compact?: boolean;
+}) {
+  if (!acquireCheck) return null;
+  const payload = acquireCheck.payload;
+  const qcResult = (
+    acquireCheck.qc_result ||
+    payload?.acquisition_qc?.result ||
+    ''
+  )
+    .trim()
+    .toUpperCase();
+  const doseAlert =
+    acquireCheck.dose_alert === 1 || Boolean(payload?.dose_stewardship?.alert);
+  const repeatReq =
+    acquireCheck.repeat_requested === 1 ||
+    Boolean(payload?.acquisition_qc?.repeat_requested);
+  const protocolId =
+    payload?.acquisition_qc?.protocol_used ||
+    payload?.handoffs?.stage3_reading?.protocol_used ||
+    acquireCheck.recommended_protocol_id ||
+    payload?.protocol_support?.recommended_protocol_id ||
+    '';
+  const protocolName =
+    payload?.handoffs?.stage3_reading?.protocol_name ||
+    acquireCheck.recommended_protocol_name ||
+    payload?.protocol_support?.recommended_protocol_name ||
+    '';
+  const qcNotes =
+    payload?.acquisition_qc?.qc_notes_for_reader ||
+    payload?.handoffs?.stage3_reading?.qc_notes ||
+    '';
+  const readyForReading =
+    payload?.handoffs?.stage3_reading?.ready_for_reading ??
+    payload?.ready_for_reading;
+
+  if (!qcResult && !doseAlert && !repeatReq && !protocolId && !protocolName) {
+    return null;
+  }
+
+  const qcBadgeClass =
+    qcResult === 'PASS'
+      ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200'
+      : qcResult === 'WARN'
+        ? 'bg-amber-50 text-amber-800 ring-1 ring-amber-300'
+        : qcResult === 'FAIL'
+          ? 'bg-rose-100 text-rose-800 ring-1 ring-rose-300'
+          : 'bg-purple-50 text-purple-800 ring-1 ring-purple-200';
+
+  const protocolLabel = protocolId || protocolName;
+  const protocolTooltip = [
+    protocolId && protocolName
+      ? `${protocolId} — ${protocolName}`
+      : protocolId || protocolName,
+    qcNotes ? `QC Notes: ${qcNotes}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {qcResult && (
+        <span
+          title={qcNotes || `Acquisition QC: ${qcResult}`}
+          className={`inline-flex items-center rounded px-1.5 py-0.5 font-bold uppercase ${
+            compact ? 'text-[9px]' : 'text-[10px]'
+          } ${qcBadgeClass}`}
+        >
+          QC {qcResult}
+        </span>
+      )}
+      {doseAlert && (
+        <span
+          title={
+            payload?.dose_stewardship?.alert_reason ||
+            payload?.dose_stewardship?.summary ||
+            'Dose Stewardship Alert'
+          }
+          className={`inline-flex items-center rounded bg-rose-100 px-1.5 py-0.5 font-bold text-rose-800 ring-1 ring-rose-300 ${
+            compact ? 'text-[9px]' : 'text-[10px]'
+          }`}
+        >
+          Dose Alert
+        </span>
+      )}
+      {repeatReq && (
+        <span
+          title={
+            payload?.acquisition_qc?.repeat_reason ||
+            'Repeat scan requested in Stage 2'
+          }
+          className={`inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 font-bold text-amber-900 ring-1 ring-amber-300 ${
+            compact ? 'text-[9px]' : 'text-[10px]'
+          }`}
+        >
+          Repeat Req
+        </span>
+      )}
+      {protocolLabel && (
+        <span
+          title={protocolTooltip}
+          className={`inline-flex max-w-[160px] items-center truncate rounded bg-purple-50 px-1.5 py-0.5 font-mono font-semibold text-purple-800 ring-1 ring-purple-200 ${
+            compact ? 'text-[9px]' : 'text-[10px]'
+          }`}
+        >
+          {protocolLabel}
+        </span>
+      )}
+      {!compact && readyForReading === false && (
+        <span
+          title={
+            payload?.handoffs?.stage3_reading?.hold_reason ||
+            'Stage 2 QC hold — review before signing'
+          }
+          className="inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 ring-1 ring-amber-300"
+        >
+          Stage 2 Hold
+        </span>
+      )}
+    </span>
+  );
 }
 
 function ConfidenceRing({ confidence }: { confidence: number }) {
@@ -1068,6 +1196,14 @@ export default function ReportsPage() {
                     <p className="mt-0.5 font-mono text-[10px] text-slate-400">
                       ACC: {ord.accession_number}
                     </p>
+                    {ord.acquire_check && (
+                      <div className="mt-1.5">
+                        <AcquireCheckHandoffBadges
+                          acquireCheck={ord.acquire_check}
+                          compact
+                        />
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1139,6 +1275,14 @@ export default function ReportsPage() {
                         )}
                       </div>
                     </div>
+                    {rep.acquire_check && (
+                      <div className="mt-1.5">
+                        <AcquireCheckHandoffBadges
+                          acquireCheck={rep.acquire_check}
+                          compact
+                        />
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1174,6 +1318,11 @@ export default function ReportsPage() {
                           <Bot className="h-3 w-3" />
                           AI-Assisted
                         </span>
+                      )}
+                      {activeCase.acquire_check && (
+                        <AcquireCheckHandoffBadges
+                          acquireCheck={activeCase.acquire_check}
+                        />
                       )}
                     </div>
                     <h2 className="mt-1.5 text-base font-bold text-slate-900">

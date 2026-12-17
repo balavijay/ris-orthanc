@@ -26,8 +26,16 @@ import {
   formatDateTime,
   isPositiveAllergy,
 } from '@/components/ClinicalBadges';
+import { SortableHeader } from '@/components/SortableHeader';
 import { ToastStack, type ToastMessage } from '@/components/Toast';
 import { ViewerButtons } from '@/components/ViewerButtons';
+import {
+  compareSortValues,
+  priorityRank,
+  toTimestamp,
+  useTableSort,
+  type SortValue,
+} from '@/lib/table-sort';
 import type {
   OrderDetailResponse,
   Patient,
@@ -57,7 +65,7 @@ const PROCEDURE_PRESETS: ProcedurePreset[] = [
     contrast_planned: 'Y',
     protocol_name: 'CHEST_PE_CONTRAST',
     ae_title: 'DAL_CT_ED1',
-    location: 'ED CT Suite 1',
+    location: 'ED CT Suite 1 (ground floor)',
   },
   {
     code: '70553',
@@ -68,7 +76,7 @@ const PROCEDURE_PRESETS: ProcedurePreset[] = [
     contrast_planned: 'Y',
     protocol_name: 'BRAIN_STROKE_GAD',
     ae_title: 'DAL_MR_02',
-    location: 'Main MRI Bay 2',
+    location: 'Main MRI Bay 2 (1st floor)',
   },
   {
     code: '74177',
@@ -79,7 +87,7 @@ const PROCEDURE_PRESETS: ProcedurePreset[] = [
     contrast_planned: 'Y',
     protocol_name: 'ABD_PEL_ROUTINE_IV',
     ae_title: 'DAL_CT_01',
-    location: 'Main CT Suite 1',
+    location: 'Main CT Suite 1 (1st floor)',
   },
   {
     code: '71046',
@@ -90,7 +98,7 @@ const PROCEDURE_PRESETS: ProcedurePreset[] = [
     contrast_planned: 'N',
     protocol_name: 'CXR_2V_PA_LAT',
     ae_title: 'DAL_CR_01',
-    location: 'Radiography Room 1',
+    location: 'Radiography Room 1 (ground floor)',
   },
   {
     code: '76700',
@@ -101,7 +109,7 @@ const PROCEDURE_PRESETS: ProcedurePreset[] = [
     contrast_planned: 'N',
     protocol_name: 'US_ABD_COMPLETE',
     ae_title: 'FTW_US_01',
-    location: 'Ultrasound Room 1',
+    location: 'Ultrasound Room 1 (2nd floor)',
   },
   {
     code: '77067',
@@ -112,7 +120,7 @@ const PROCEDURE_PRESETS: ProcedurePreset[] = [
     contrast_planned: 'N',
     protocol_name: 'MG_SCREEN_TOMO',
     ae_title: 'PLA_MG_01',
-    location: 'Breast Center Suite A',
+    location: 'Breast Center Suite A (2nd floor)',
   },
   {
     code: '78815',
@@ -123,7 +131,7 @@ const PROCEDURE_PRESETS: ProcedurePreset[] = [
     contrast_planned: 'N',
     protocol_name: 'FDG_ONCOLOGY_WB',
     ae_title: 'DAL_PT_01',
-    location: 'Nuclear Med PET Bay',
+    location: 'Nuclear Med PET Bay (3rd floor)',
   },
 ];
 
@@ -154,6 +162,50 @@ function FieldGrid({
         </div>
       ))}
     </div>
+  );
+}
+
+type OrderSortKey =
+  | 'order'
+  | 'patient'
+  | 'procedure'
+  | 'priority'
+  | 'safety'
+  | 'pacs'
+  | 'actions';
+
+const ORDER_SORT_ACCESSORS: Record<
+  OrderSortKey,
+  (ord: RadiologyOrderWithContext) => SortValue
+> = {
+  order: (ord) =>
+    toTimestamp(ord.order_date_time) ?? toTimestamp(ord.last_updated_date_time),
+  patient: (ord) => ord.patient_name,
+  procedure: (ord) => `${ord.modality} ${ord.requested_procedure_description}`,
+  priority: (ord) => priorityRank(ord.priority),
+  safety: (ord) => `${ord.allergy_status || 'NKDA'} ${ord.report_status || ''}`,
+  pacs: (ord) =>
+    `${ord.pacs_tier} ${String(ord.pacs_instance_count).padStart(6, '0')}`,
+  actions: (ord) =>
+    ord.pacs_tier === 'ACTIVE'
+      ? 'Archive'
+      : ord.pacs_tier === 'ARCHIVE'
+        ? 'Restore'
+        : 'Inspect',
+};
+
+const ORDER_DESC_FIRST_KEYS: readonly OrderSortKey[] = ['order', 'priority'];
+
+function defaultOrderComparator(
+  a: RadiologyOrderWithContext,
+  b: RadiologyOrderWithContext
+): number {
+  return (
+    compareSortValues(
+      toTimestamp(a.order_date_time) ?? toTimestamp(a.last_updated_date_time),
+      toTimestamp(b.order_date_time) ?? toTimestamp(b.last_updated_date_time),
+      'desc'
+    ) || compareSortValues(a.record_id, b.record_id, 'desc')
   );
 }
 
@@ -194,7 +246,7 @@ export default function OrdersPage() {
     contrast_planned: 'Y',
     protocol_name: 'CHEST_PE_CONTRAST',
     scheduled_station_ae_title: 'DAL_CT_ED1',
-    scheduled_location: 'ED CT Suite 1',
+    scheduled_location: 'ED CT Suite 1 (ground floor)',
     scheduled_date_time: new Date(Date.now() + 3600 * 1000)
       .toISOString()
       .slice(0, 16),
@@ -271,6 +323,19 @@ export default function OrdersPage() {
     }
     return Array.from(map.entries());
   }, [orders]);
+
+  const {
+    sortedRows: sortedOrders,
+    sortKey,
+    sortDirection,
+    onSort,
+  } = useTableSort(orders, {
+    accessors: ORDER_SORT_ACCESSORS,
+    initialKey: 'order',
+    initialDirection: 'desc',
+    defaultComparator: defaultOrderComparator,
+    descFirstKeys: ORDER_DESC_FIRST_KEYS,
+  });
 
   async function openOrderModal(recordId: string) {
     setActiveRecordId(recordId);
@@ -526,13 +591,63 @@ export default function OrdersPage() {
           <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
             <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
               <tr>
-                <th className="px-4 py-3">Order / Accession</th>
-                <th className="px-4 py-3">Patient</th>
-                <th className="px-4 py-3">Procedure & Modality</th>
-                <th className="px-4 py-3">Priority & Status</th>
-                <th className="px-4 py-3">Safety</th>
-                <th className="px-4 py-3">PACS Tier & Viewer</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <SortableHeader
+                  label="Order / Accession"
+                  columnKey="order"
+                  activeKey={sortKey}
+                  direction={sortDirection}
+                  onSort={onSort}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Patient"
+                  columnKey="patient"
+                  activeKey={sortKey}
+                  direction={sortDirection}
+                  onSort={onSort}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Procedure & Modality"
+                  columnKey="procedure"
+                  activeKey={sortKey}
+                  direction={sortDirection}
+                  onSort={onSort}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Priority & Status"
+                  columnKey="priority"
+                  activeKey={sortKey}
+                  direction={sortDirection}
+                  onSort={onSort}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Safety"
+                  columnKey="safety"
+                  activeKey={sortKey}
+                  direction={sortDirection}
+                  onSort={onSort}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="PACS Tier & Viewer"
+                  columnKey="pacs"
+                  activeKey={sortKey}
+                  direction={sortDirection}
+                  onSort={onSort}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Actions"
+                  columnKey="actions"
+                  activeKey={sortKey}
+                  direction={sortDirection}
+                  onSort={onSort}
+                  align="right"
+                  className="px-4 py-3 text-right"
+                />
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -555,7 +670,7 @@ export default function OrdersPage() {
                   </td>
                 </tr>
               ) : (
-                orders.map((ord) => (
+                sortedOrders.map((ord) => (
                   <tr
                     key={ord.record_id}
                     onClick={() => openOrderModal(ord.record_id)}

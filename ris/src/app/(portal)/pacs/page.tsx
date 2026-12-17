@@ -22,8 +22,15 @@ import {
   ReportStatusBadge,
   formatDateTime,
 } from '@/components/ClinicalBadges';
+import { SortableHeader } from '@/components/SortableHeader';
 import { ToastStack, type ToastMessage } from '@/components/Toast';
 import { ViewerButtons } from '@/components/ViewerButtons';
+import {
+  compareSortValues,
+  toTimestamp,
+  useTableSort,
+  type SortValue,
+} from '@/lib/table-sort';
 import type {
   AuditLog,
   PacsHealthResponse,
@@ -138,6 +145,80 @@ function PacsServerBanner({ server }: { server: PacsServerHealth }) {
   );
 }
 
+type PacsStudySortKey =
+  | 'accession'
+  | 'patient'
+  | 'study'
+  | 'status'
+  | 'tier'
+  | 'viewers'
+  | 'move';
+
+const PACS_STUDY_ACCESSORS: Record<
+  PacsStudySortKey,
+  (st: RadiologyOrderWithContext) => SortValue
+> = {
+  accession: (st) => st.accession_number,
+  patient: (st) => st.patient_name,
+  study: (st) => `${st.modality} ${st.requested_procedure_description}`,
+  status: (st) => `${st.order_status} ${st.report_status || ''}`,
+  tier: (st) =>
+    `${st.pacs_tier} ${String(st.pacs_instance_count).padStart(6, '0')}`,
+  viewers: (st) =>
+    (st.viewer_urls.ohifViewerUrl ? 2 : 0) +
+    (st.viewer_urls.persistentViewerUrl ? 1 : 0),
+  move: (st) =>
+    st.pacs_tier === 'ACTIVE'
+      ? 'Move to Archive'
+      : st.pacs_tier === 'ARCHIVE'
+        ? 'Restore to Active'
+        : 'No study',
+};
+
+const PACS_STUDY_DESC_FIRST_KEYS: readonly PacsStudySortKey[] = ['viewers'];
+
+function defaultPacsStudyComparator(
+  a: RadiologyOrderWithContext,
+  b: RadiologyOrderWithContext
+): number {
+  return (
+    compareSortValues(
+      toTimestamp(a.order_date_time) ?? toTimestamp(a.last_updated_date_time),
+      toTimestamp(b.order_date_time) ?? toTimestamp(b.last_updated_date_time),
+      'desc'
+    ) || compareSortValues(a.record_id, b.record_id, 'desc')
+  );
+}
+
+type PacsAuditSortKey =
+  | 'event'
+  | 'accession'
+  | 'tier'
+  | 'details'
+  | 'actor'
+  | 'timestamp';
+
+const PACS_AUDIT_ACCESSORS: Record<
+  PacsAuditSortKey,
+  (log: AuditLog) => SortValue
+> = {
+  event: (log) => log.event_type,
+  accession: (log) => log.accession_number || log.record_id,
+  tier: (log) =>
+    log.source_tier || log.target_tier
+      ? `${log.source_tier || ''} -> ${log.target_tier || ''}`
+      : null,
+  details: (log) => log.details,
+  actor: (log) => log.actor_username || 'system',
+  timestamp: (log) => toTimestamp(log.created_at) ?? log.id,
+};
+
+const PACS_AUDIT_DESC_FIRST_KEYS: readonly PacsAuditSortKey[] = ['timestamp'];
+
+function defaultPacsAuditComparator(a: AuditLog, b: AuditLog): number {
+  return b.id - a.id;
+}
+
 export default function PacsManagerPage() {
   const [studies, setStudies] = useState<RadiologyOrderWithContext[]>([]);
   const [counts, setCounts] = useState({
@@ -168,6 +249,31 @@ export default function PacsManagerPage() {
   } | null>(null);
 
   const [liveStatus, setLiveStatus] = useState<PacsStudyStatus | null>(null);
+
+  const {
+    sortedRows: sortedStudies,
+    sortKey: studySortKey,
+    sortDirection: studySortDir,
+    onSort: onSortStudies,
+  } = useTableSort(studies, {
+    accessors: PACS_STUDY_ACCESSORS,
+    initialKey: null,
+    defaultComparator: defaultPacsStudyComparator,
+    descFirstKeys: PACS_STUDY_DESC_FIRST_KEYS,
+  });
+
+  const {
+    sortedRows: sortedAuditLogs,
+    sortKey: auditSortKey,
+    sortDirection: auditSortDir,
+    onSort: onSortAudit,
+  } = useTableSort(auditLogs, {
+    accessors: PACS_AUDIT_ACCESSORS,
+    initialKey: 'timestamp',
+    initialDirection: 'desc',
+    defaultComparator: defaultPacsAuditComparator,
+    descFirstKeys: PACS_AUDIT_DESC_FIRST_KEYS,
+  });
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
@@ -475,13 +581,63 @@ export default function PacsManagerPage() {
           <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
             <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
               <tr>
-                <th className="px-4 py-3">Accession & UID</th>
-                <th className="px-4 py-3">Patient</th>
-                <th className="px-4 py-3">Study / Modality</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Tier & Instances</th>
-                <th className="px-4 py-3">Viewers</th>
-                <th className="px-4 py-3 text-right">Verified Move</th>
+                <SortableHeader
+                  label="Accession & UID"
+                  columnKey="accession"
+                  activeKey={studySortKey}
+                  direction={studySortDir}
+                  onSort={onSortStudies}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Patient"
+                  columnKey="patient"
+                  activeKey={studySortKey}
+                  direction={studySortDir}
+                  onSort={onSortStudies}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Study / Modality"
+                  columnKey="study"
+                  activeKey={studySortKey}
+                  direction={studySortDir}
+                  onSort={onSortStudies}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Status"
+                  columnKey="status"
+                  activeKey={studySortKey}
+                  direction={studySortDir}
+                  onSort={onSortStudies}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Tier & Instances"
+                  columnKey="tier"
+                  activeKey={studySortKey}
+                  direction={studySortDir}
+                  onSort={onSortStudies}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Viewers"
+                  columnKey="viewers"
+                  activeKey={studySortKey}
+                  direction={studySortDir}
+                  onSort={onSortStudies}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Verified Move"
+                  columnKey="move"
+                  activeKey={studySortKey}
+                  direction={studySortDir}
+                  onSort={onSortStudies}
+                  align="right"
+                  className="px-4 py-3 text-right"
+                />
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -504,7 +660,7 @@ export default function PacsManagerPage() {
                   </td>
                 </tr>
               ) : (
-                studies.map((st) => (
+                sortedStudies.map((st) => (
                   <tr key={st.record_id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3">
                       <p className="font-mono font-bold text-sky-700">
@@ -630,12 +786,55 @@ export default function PacsManagerPage() {
           <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
             <thead className="bg-slate-50/70 text-[11px] font-bold uppercase text-slate-500">
               <tr>
-                <th className="px-4 py-2.5">Event</th>
-                <th className="px-4 py-2.5">Accession / Record</th>
-                <th className="px-4 py-2.5">Tier Flow</th>
-                <th className="px-4 py-2.5">Details</th>
-                <th className="px-4 py-2.5">Actor</th>
-                <th className="px-4 py-2.5 text-right">Timestamp</th>
+                <SortableHeader
+                  label="Event"
+                  columnKey="event"
+                  activeKey={auditSortKey}
+                  direction={auditSortDir}
+                  onSort={onSortAudit}
+                  className="px-4 py-2.5"
+                />
+                <SortableHeader
+                  label="Accession / Record"
+                  columnKey="accession"
+                  activeKey={auditSortKey}
+                  direction={auditSortDir}
+                  onSort={onSortAudit}
+                  className="px-4 py-2.5"
+                />
+                <SortableHeader
+                  label="Tier Flow"
+                  columnKey="tier"
+                  activeKey={auditSortKey}
+                  direction={auditSortDir}
+                  onSort={onSortAudit}
+                  className="px-4 py-2.5"
+                />
+                <SortableHeader
+                  label="Details"
+                  columnKey="details"
+                  activeKey={auditSortKey}
+                  direction={auditSortDir}
+                  onSort={onSortAudit}
+                  className="px-4 py-2.5"
+                />
+                <SortableHeader
+                  label="Actor"
+                  columnKey="actor"
+                  activeKey={auditSortKey}
+                  direction={auditSortDir}
+                  onSort={onSortAudit}
+                  className="px-4 py-2.5"
+                />
+                <SortableHeader
+                  label="Timestamp"
+                  columnKey="timestamp"
+                  activeKey={auditSortKey}
+                  direction={auditSortDir}
+                  onSort={onSortAudit}
+                  align="right"
+                  className="px-4 py-2.5 text-right"
+                />
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -650,7 +849,7 @@ export default function PacsManagerPage() {
                   </td>
                 </tr>
               ) : (
-                auditLogs.map((log) => (
+                sortedAuditLogs.map((log) => (
                   <tr key={log.id}>
                     <td className="whitespace-nowrap px-4 py-2.5 font-mono font-bold text-slate-800">
                       {log.event_type}

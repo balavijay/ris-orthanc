@@ -5,6 +5,7 @@ import { emitHl7Message } from '@/lib/hl7';
 import type { Patient } from '@/lib/types';
 
 interface PatientListRow extends Patient {
+  row_id?: number;
   order_count: number;
   last_order_date: string | null;
   latest_allergy_status: string | null;
@@ -43,6 +44,7 @@ export async function GET(req: NextRequest) {
     .prepare(`
       SELECT
         p.*,
+        p.rowid AS row_id,
         COUNT(o.record_id) AS order_count,
         MAX(o.order_date_time) AS last_order_date,
         (
@@ -66,7 +68,7 @@ export async function GET(req: NextRequest) {
       LEFT JOIN radiology_orders o ON o.mrn = p.mrn
       ${whereClause}
       GROUP BY p.mrn
-      ORDER BY p.legal_family_name ASC, p.legal_given_name ASC
+      ORDER BY p.rowid DESC
     `)
     .all(...params) as PatientListRow[];
 

@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Calendar,
+  ChevronDown,
+  Database,
   FileText,
   Filter,
   Languages,
@@ -16,6 +18,11 @@ import {
   X,
 } from 'lucide-react';
 import {
+  EHR_SYNTHETIC_PATIENTS,
+  INITIAL_NEW_PATIENT,
+  type EhrPatientRecord,
+} from '@/lib/ehr-patients';
+import {
   AllergyBadge,
   ModalityBadge,
   OrderStatusBadge,
@@ -27,7 +34,14 @@ import {
   isPositiveAllergy,
 } from '@/components/ClinicalBadges';
 import { ToastStack, type ToastMessage } from '@/components/Toast';
+import { SortableHeader } from '@/components/SortableHeader';
 import { ViewerButtons } from '@/components/ViewerButtons';
+import {
+  compareSortValues,
+  toTimestamp,
+  useTableSort,
+  type SortValue,
+} from '@/lib/table-sort';
 import type {
   Encounter,
   Patient,
@@ -36,10 +50,55 @@ import type {
 } from '@/lib/types';
 
 interface PatientRow extends Patient {
+  row_id?: number;
   order_count: number;
   last_order_date: string | null;
   latest_allergy_status: string | null;
   case_status: string;
+}
+
+type PatientSortKey =
+  | 'mrn'
+  | 'name'
+  | 'dob'
+  | 'contact'
+  | 'allergy'
+  | 'case_status'
+  | 'language'
+  | 'orders'
+  | 'history';
+
+const PATIENT_SORT_ACCESSORS: Record<
+  PatientSortKey,
+  (pt: PatientRow) => SortValue
+> = {
+  mrn: (pt) => pt.mrn,
+  name: (pt) => `${pt.legal_family_name}, ${pt.legal_given_name}`,
+  dob: (pt) => toTimestamp(pt.date_of_birth),
+  contact: (pt) => pt.mobile_phone || pt.email,
+  allergy: (pt) => pt.latest_allergy_status || 'NKDA',
+  case_status: (pt) => pt.case_status,
+  language: (pt) =>
+    `${pt.preferred_language || 'en'} ${pt.interpreter_required === 'Y' ? '1' : '0'}`,
+  orders: (pt) => pt.order_count,
+  history: (pt) => toTimestamp(pt.last_order_date) ?? pt.row_id ?? 0,
+};
+
+const PATIENT_DESC_FIRST_KEYS: readonly PatientSortKey[] = [
+  'dob',
+  'orders',
+  'history',
+];
+
+function defaultPatientComparator(a: PatientRow, b: PatientRow): number {
+  return (
+    (b.row_id ?? 0) - (a.row_id ?? 0) ||
+    compareSortValues(
+      toTimestamp(a.last_order_date),
+      toTimestamp(b.last_order_date),
+      'desc'
+    )
+  );
 }
 
 function computeAge(dob: string | null | undefined): number | null {
@@ -77,23 +136,10 @@ export default function PatientsPage() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [newPatient, setNewPatient] = useState({
-    mrn: '',
-    legal_given_name: '',
-    legal_family_name: '',
-    date_of_birth: '1985-04-12',
-    administrative_sex: 'F',
-    mobile_phone: '',
-    email: '',
-    preferred_language: 'en',
-    interpreter_required: 'N',
-    address_line1: '',
-    city: 'Dallas',
-    state_region: 'TX',
-    postal_code: '75201',
-    emergency_contact_name: '',
-    emergency_contact_relationship: '',
-    emergency_contact_phone: '',
+  const [ehrDropdownOpen, setEhrDropdownOpen] = useState(false);
+  const ehrDropdownRef = useRef<HTMLDivElement | null>(null);
+  const [newPatient, setNewPatient] = useState<EhrPatientRecord>({
+    ...INITIAL_NEW_PATIENT,
   });
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -280,6 +326,18 @@ export default function PatientsPage() {
     ageMax,
   ]);
 
+  const {
+    sortedRows: sortedPatients,
+    sortKey,
+    sortDirection,
+    onSort,
+  } = useTableSort(filteredPatients, {
+    accessors: PATIENT_SORT_ACCESSORS,
+    initialKey: null,
+    defaultComparator: defaultPatientComparator,
+    descFirstKeys: PATIENT_DESC_FIRST_KEYS,
+  });
+
   const hasActiveFilters = Boolean(
     search.trim() ||
       interpreter ||
@@ -323,6 +381,47 @@ export default function PatientsPage() {
     }
   }
 
+  useEffect(() => {
+    if (!ehrDropdownOpen) return;
+
+    function handleMouseDown(event: MouseEvent) {
+      if (
+        ehrDropdownRef.current &&
+        !ehrDropdownRef.current.contains(event.target as Node)
+      ) {
+        setEhrDropdownOpen(false);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setEhrDropdownOpen(false);
+      }
+    }
+
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [ehrDropdownOpen]);
+
+  function closeCreateModal() {
+    setEhrDropdownOpen(false);
+    setCreateOpen(false);
+  }
+
+  function handleSelectEhrPatient(ehrPt: EhrPatientRecord) {
+    setNewPatient({ ...ehrPt });
+    setEhrDropdownOpen(false);
+    pushToast({
+      type: 'info',
+      title: `Loaded ${ehrPt.legal_given_name} ${ehrPt.legal_family_name} from EHR`,
+      description: `MRN: ${ehrPt.mrn}`,
+    });
+  }
+
   async function handleCreatePatient(e: React.FormEvent) {
     e.preventDefault();
     setCreating(true);
@@ -346,15 +445,8 @@ export default function PatientsPage() {
         title: `Registered ${json.patient.legal_given_name} ${json.patient.legal_family_name}`,
         description: `MRN: ${json.patient.mrn}`,
       });
-      setCreateOpen(false);
-      setNewPatient({
-        ...newPatient,
-        mrn: '',
-        legal_given_name: '',
-        legal_family_name: '',
-        mobile_phone: '',
-        email: '',
-      });
+      closeCreateModal();
+      setNewPatient({ ...INITIAL_NEW_PATIENT });
       fetchPatients();
     } finally {
       setCreating(false);
@@ -583,15 +675,79 @@ export default function PatientsPage() {
           <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
             <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
               <tr>
-                <th className="px-4 py-3">MRN</th>
-                <th className="px-4 py-3">Patient Name</th>
-                <th className="px-4 py-3">DOB / Sex</th>
-                <th className="px-4 py-3">Contact</th>
-                <th className="px-4 py-3">Safety / Allergy</th>
-                <th className="px-4 py-3">Case Status</th>
-                <th className="px-4 py-3">Language</th>
-                <th className="px-4 py-3">Orders</th>
-                <th className="px-4 py-3 text-right">History</th>
+                <SortableHeader
+                  label="MRN"
+                  columnKey="mrn"
+                  activeKey={sortKey}
+                  direction={sortDirection}
+                  onSort={onSort}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Patient Name"
+                  columnKey="name"
+                  activeKey={sortKey}
+                  direction={sortDirection}
+                  onSort={onSort}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="DOB / Sex"
+                  columnKey="dob"
+                  activeKey={sortKey}
+                  direction={sortDirection}
+                  onSort={onSort}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Contact"
+                  columnKey="contact"
+                  activeKey={sortKey}
+                  direction={sortDirection}
+                  onSort={onSort}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Safety / Allergy"
+                  columnKey="allergy"
+                  activeKey={sortKey}
+                  direction={sortDirection}
+                  onSort={onSort}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Case Status"
+                  columnKey="case_status"
+                  activeKey={sortKey}
+                  direction={sortDirection}
+                  onSort={onSort}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Language"
+                  columnKey="language"
+                  activeKey={sortKey}
+                  direction={sortDirection}
+                  onSort={onSort}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="Orders"
+                  columnKey="orders"
+                  activeKey={sortKey}
+                  direction={sortDirection}
+                  onSort={onSort}
+                  className="px-4 py-3"
+                />
+                <SortableHeader
+                  label="History"
+                  columnKey="history"
+                  activeKey={sortKey}
+                  direction={sortDirection}
+                  onSort={onSort}
+                  align="right"
+                  className="px-4 py-3 text-right"
+                />
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -614,7 +770,7 @@ export default function PatientsPage() {
                   </td>
                 </tr>
               ) : (
-                filteredPatients.map((pt) => {
+                sortedPatients.map((pt) => {
                   const age = computeAge(pt.date_of_birth);
                   const ptPayers = payerByMrn[pt.mrn] || [];
                   return (
@@ -1001,17 +1157,71 @@ export default function PatientsPage() {
       {createOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
           <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
-            <div className="mb-4 flex items-center justify-between">
+            <div className="mb-4 flex items-center justify-between gap-2">
               <h2 className="text-lg font-bold text-slate-900">
                 Register New Patient
               </h2>
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <div className="relative" ref={ehrDropdownRef}>
+                  <button
+                    type="button"
+                    onClick={() => setEhrDropdownOpen((prev) => !prev)}
+                    aria-expanded={ehrDropdownOpen}
+                    aria-haspopup="listbox"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100"
+                  >
+                    <Database className="h-3.5 w-3.5" />
+                    Load from EHR
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform ${
+                        ehrDropdownOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                  {ehrDropdownOpen && (
+                    <div
+                      role="listbox"
+                      aria-label="EHR Patients"
+                      className="absolute right-0 top-full z-20 mt-1.5 max-h-56 w-72 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-xl"
+                    >
+                      <div className="border-b border-slate-100 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Select EHR Patient ({EHR_SYNTHETIC_PATIENTS.length})
+                      </div>
+                      {EHR_SYNTHETIC_PATIENTS.map((ehrPt) => {
+                        const isSelected = newPatient.mrn === ehrPt.mrn;
+                        return (
+                          <button
+                            key={ehrPt.mrn}
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            onClick={() => handleSelectEhrPatient(ehrPt)}
+                            className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors ${
+                              isSelected
+                                ? 'bg-sky-50 font-semibold text-sky-700'
+                                : 'text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <span className="truncate font-medium">
+                              {ehrPt.legal_given_name} {ehrPt.legal_family_name}
+                            </span>
+                            <span className="ml-2 shrink-0 font-mono text-[11px] text-slate-400">
+                              {ehrPt.mrn}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={closeCreateModal}
+                  className="rounded p-1 text-slate-400 hover:bg-slate-100"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
             </div>
             <form onSubmit={handleCreatePatient} className="space-y-3 text-xs">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1088,7 +1298,8 @@ export default function PatientsPage() {
                     onChange={(e) =>
                       setNewPatient({
                         ...newPatient,
-                        administrative_sex: e.target.value,
+                        administrative_sex: e.target
+                          .value as EhrPatientRecord['administrative_sex'],
                       })
                     }
                     className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
@@ -1122,7 +1333,8 @@ export default function PatientsPage() {
                     onChange={(e) =>
                       setNewPatient({
                         ...newPatient,
-                        interpreter_required: e.target.value,
+                        interpreter_required: e.target
+                          .value as EhrPatientRecord['interpreter_required'],
                       })
                     }
                     className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
@@ -1165,7 +1377,7 @@ export default function PatientsPage() {
               <div className="flex justify-end gap-2 pt-3">
                 <button
                   type="button"
-                  onClick={() => setCreateOpen(false)}
+                  onClick={closeCreateModal}
                   className="rounded-lg border border-slate-200 px-4 py-2 font-semibold text-slate-600 hover:bg-slate-50"
                 >
                   Cancel

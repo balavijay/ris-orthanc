@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
   const db = getDb();
   const users = db
     .prepare(
-      'SELECT id, username, full_name, role, provider_or_tech_id, department, created_at FROM users ORDER BY id ASC'
+      'SELECT id, username, full_name, role, provider_or_tech_id, department, created_at FROM users ORDER BY created_at DESC, id DESC'
     )
     .all() as PublicUser[];
 

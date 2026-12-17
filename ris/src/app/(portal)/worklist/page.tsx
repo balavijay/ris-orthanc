@@ -2,15 +2,22 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ClipboardCheck,
   FileUp,
+  Gauge,
   HardDrive,
   Play,
   RefreshCw,
+  RotateCcw,
   ScanLine,
   Search,
   ShieldAlert,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -25,7 +32,82 @@ import {
   formatDateTime,
 } from '@/components/ClinicalBadges';
 import { ToastStack, type ToastMessage } from '@/components/Toast';
-import type { RadiologyOrderWithContext, SessionUser } from '@/lib/types';
+import type {
+  AcquireCheckAgentHealth,
+  AcquireCheckRecord,
+  AiScheduleAuditTraceEntry,
+  RadiologyOrderWithContext,
+  SessionUser,
+} from '@/lib/types';
+
+function formatAuditEntry(entry: string | AiScheduleAuditTraceEntry): string {
+  if (typeof entry === 'string') return entry;
+  const prefix = [entry.node || entry.agent, entry.action]
+    .filter(Boolean)
+    .join(' · ');
+  const body = entry.summary || entry.details || '';
+  const ts = entry.timestamp ? ` (${entry.timestamp})` : '';
+  if (prefix && body) return `${prefix}: ${body}${ts}`;
+  if (prefix || body) return `${prefix || body}${ts}`;
+  return JSON.stringify(entry);
+}
+
+function AcquireWorklistPills({
+  acquireCheck,
+}: {
+  acquireCheck?: AcquireCheckRecord | null;
+}) {
+  if (!acquireCheck) return null;
+  const payload = acquireCheck.payload;
+  const qcResult = (
+    acquireCheck.qc_result ||
+    payload?.acquisition_qc?.result ||
+    ''
+  )
+    .trim()
+    .toUpperCase();
+  const doseAlert =
+    acquireCheck.dose_alert === 1 || Boolean(payload?.dose_stewardship?.alert);
+  const repeatReq =
+    acquireCheck.repeat_requested === 1 ||
+    Boolean(payload?.acquisition_qc?.repeat_requested);
+  const hasProtocol = Boolean(
+    acquireCheck.recommended_protocol_id ||
+      payload?.protocol_support?.recommended_protocol_id
+  );
+
+  return (
+    <>
+      {qcResult ? (
+        <span
+          className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase ring-1 ${
+            qcResult === 'PASS'
+              ? 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+              : qcResult === 'WARN'
+                ? 'bg-amber-50 text-amber-800 ring-amber-300'
+                : 'bg-rose-100 text-rose-800 ring-rose-300'
+          }`}
+        >
+          QC {qcResult}
+        </span>
+      ) : hasProtocol ? (
+        <span className="inline-flex items-center rounded-md bg-purple-50 px-1.5 py-0.5 text-[10px] font-bold text-purple-800 ring-1 ring-purple-200">
+          Protocol Ready
+        </span>
+      ) : null}
+      {doseAlert && (
+        <span className="inline-flex items-center rounded-md bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800 ring-1 ring-rose-300">
+          Dose Alert
+        </span>
+      )}
+      {repeatReq && (
+        <span className="inline-flex items-center rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 ring-1 ring-amber-300">
+          Repeat Req
+        </span>
+      )}
+    </>
+  );
+}
 
 function WorklistStatusBadge({ status }: { status: string | null | undefined }) {
   if ((status || '').trim() === 'Arrived') {
@@ -54,6 +136,21 @@ export default function WorklistPage() {
     null
   );
   const [submitting, setSubmitting] = useState(false);
+
+  // Project 5 Acquire & Check Agent state
+  const [agentHealth, setAgentHealth] =
+    useState<AcquireCheckAgentHealth | null>(null);
+  const [aiProtocolLoading, setAiProtocolLoading] = useState(false);
+  const [aiCheckLoading, setAiCheckLoading] = useState(false);
+  const [aiSignoffLoading, setAiSignoffLoading] = useState<
+    'sign_off' | 'request_repeat' | 'approve_protocol' | 'escalate' | null
+  >(null);
+  const [qcModalRecord, setQcModalRecord] = useState<AcquireCheckRecord | null>(
+    null
+  );
+  const [signoffNotes, setSignoffNotes] = useState('');
+  const [auditTraceOpen, setAuditTraceOpen] = useState(false);
+  const [autoRunAiCheck, setAutoRunAiCheck] = useState(true);
 
   // Safety screening editable state
   const [allergyStatus, setAllergyStatus] = useState('');
@@ -111,6 +208,9 @@ export default function WorklistPage() {
         const list: RadiologyOrderWithContext[] = json.worklist || [];
         setWorklist(list);
         setAeTitles(json.aeTitles || []);
+        if (json.agentHealth) {
+          setAgentHealth(json.agentHealth as AcquireCheckAgentHealth);
+        }
         setSelected((prev) => {
           if (!prev) return list[0] || null;
           return list.find((item) => item.record_id === prev.record_id) || list[0] || null;
@@ -214,6 +314,187 @@ export default function WorklistPage() {
 
   const canOperate =
     currentUser?.role === 'TECHNOLOGIST' || currentUser?.role === 'ADMIN';
+  const canAcquireAi =
+    currentUser?.role === 'TECHNOLOGIST' ||
+    currentUser?.role === 'RADIOLOGIST' ||
+    currentUser?.role === 'ADMIN';
+  const canApproveProtocol =
+    currentUser?.role === 'RADIOLOGIST' || currentUser?.role === 'ADMIN';
+
+  function openCompleteModal() {
+    setAutoRunAiCheck(Boolean(agentHealth?.online));
+    setCompleteModalOpen(true);
+  }
+
+  function openQcReviewModal(record: AcquireCheckRecord | null | undefined) {
+    if (!record) return;
+    setQcModalRecord(record);
+    setSignoffNotes('');
+    setAuditTraceOpen(false);
+  }
+
+  async function handleAiProtocolCheck() {
+    if (!selected || !canAcquireAi) return;
+    setAiProtocolLoading(true);
+    try {
+      const res = await fetch('/api/worklist/ai-protocol', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          record_id: selected.record_id,
+          station_ae: selected.scheduled_station_ae_title || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (json.agentHealth) {
+        setAgentHealth(json.agentHealth as AcquireCheckAgentHealth);
+      }
+      if (!res.ok) {
+        pushToast({
+          type: 'error',
+          title: json.offline
+            ? 'Acquire & Check Agent Offline (:8091)'
+            : 'AI Protocol Check failed',
+          description: json.error || `HTTP ${res.status}`,
+        });
+        return;
+      }
+      const ac = json.acquireCheck as AcquireCheckRecord;
+      const proto = ac.payload?.protocol_support;
+      pushToast({
+        type: 'success',
+        title: `AI Protocol Ready — ${selected.accession_number}`,
+        description: `${proto?.recommended_protocol_id || ac.recommended_protocol_id || 'Protocol'} · ${
+          proto?.recommended_protocol_name || ac.recommended_protocol_name || ''
+        }`,
+      });
+      await loadWorklist();
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'AI Protocol Check failed',
+        description:
+          err instanceof Error ? err.message : 'Unable to reach /api/worklist/ai-protocol',
+      });
+    } finally {
+      setAiProtocolLoading(false);
+    }
+  }
+
+  async function handleRunAiCheck(overrides?: {
+    images_acquired?: number | null;
+    contrast_used?: string;
+    dose_text?: string;
+    tech_notes?: string;
+    mpps_status?: string;
+  }) {
+    if (!selected || !canAcquireAi) return;
+    setAiCheckLoading(true);
+    try {
+      const res = await fetch('/api/worklist/ai-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          record_id: selected.record_id,
+          ...(overrides ?? {}),
+        }),
+      });
+      const json = await res.json();
+      if (json.agentHealth) {
+        setAgentHealth(json.agentHealth as AcquireCheckAgentHealth);
+      }
+      if (!res.ok) {
+        pushToast({
+          type: 'error',
+          title: json.offline
+            ? 'Acquire & Check Agent Offline (:8091)'
+            : 'AI QC & Dose Check failed',
+          description: json.error || `HTTP ${res.status}`,
+        });
+        return;
+      }
+      const ac = json.acquireCheck as AcquireCheckRecord;
+      const qcRes = ac.qc_result || ac.payload?.acquisition_qc?.result || 'DONE';
+      pushToast({
+        type: ac.dose_alert === 1 || qcRes === 'FAIL' ? 'error' : 'success',
+        title: `AI QC ${qcRes} — ${selected.accession_number}`,
+        description: `${
+          ac.dose_alert === 1 ? 'Dose Alert triggered · ' : ''
+        }Review acquisition QC & dose stewardship in modal.`,
+      });
+      await loadWorklist();
+      openQcReviewModal(ac);
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'AI QC & Dose Check failed',
+        description:
+          err instanceof Error ? err.message : 'Unable to reach /api/worklist/ai-check',
+      });
+    } finally {
+      setAiCheckLoading(false);
+    }
+  }
+
+  async function handleAiSignoff(
+    recordId: string,
+    decision: 'sign_off' | 'request_repeat' | 'approve_protocol' | 'escalate'
+  ) {
+    if (!canAcquireAi) return;
+    setAiSignoffLoading(decision);
+    try {
+      const res = await fetch('/api/worklist/ai-signoff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          record_id: recordId,
+          decision,
+          notes: signoffNotes.trim() || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        pushToast({
+          type: 'error',
+          title:
+            res.status === 403
+              ? 'Permission Denied (403)'
+              : 'AI Sign-Off Action Failed',
+          description: json.error || `HTTP ${res.status}`,
+        });
+        return;
+      }
+
+      const updatedAc = json.acquireCheck as AcquireCheckRecord;
+      if (qcModalRecord && qcModalRecord.record_id === recordId) {
+        setQcModalRecord(updatedAc);
+      }
+
+      const labelMap: Record<typeof decision, string> = {
+        sign_off: 'Signed Off & Released to Reading',
+        request_repeat: 'Repeat Scan Requested (Order Returned to In Progress)',
+        approve_protocol: 'Protocol Approved',
+        escalate: 'Acquisition Escalated for Physics/Radiologist Review',
+      };
+
+      pushToast({
+        type: decision === 'request_repeat' || decision === 'escalate' ? 'info' : 'success',
+        title: `${labelMap[decision]} — ${updatedAc.accession_number}`,
+        description: `Status: ${updatedAc.status}`,
+      });
+      setSignoffNotes('');
+      await loadWorklist();
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'AI Sign-Off Request Failed',
+        description:
+          err instanceof Error ? err.message : 'Unable to reach /api/worklist/ai-signoff',
+      });
+    } finally {
+      setAiSignoffLoading(null);
+    }
+  }
 
   async function executeAction(
     action: 'START' | 'COMPLETE' | 'SCREENING_ONLY',
@@ -223,8 +504,8 @@ export default function WorklistPage() {
       tech_dose_dlp: string;
       tech_notes: string;
     }
-  ) {
-    if (!selected) return;
+  ): Promise<boolean> {
+    if (!selected) return false;
     setSubmitting(true);
     try {
       const res = await fetch(
@@ -251,7 +532,7 @@ export default function WorklistPage() {
           title: 'Worklist action failed',
           description: json.error || `HTTP ${res.status}`,
         });
-        return;
+        return false;
       }
 
       const label =
@@ -271,6 +552,7 @@ export default function WorklistPage() {
         setCompleteModalOpen(false);
       }
       await loadWorklist();
+      return true;
     } finally {
       setSubmitting(false);
     }
@@ -366,14 +648,27 @@ export default function WorklistPage() {
       }
 
       setUploadStage('completing');
-      await executeAction('COMPLETE', {
+      const completed = await executeAction('COMPLETE', {
         tech_images_acquired: validImagesCount,
         tech_contrast_used: techContrastUsed,
         tech_dose_dlp: techDoseDlp.trim(),
         tech_notes: techNotes.trim(),
       });
+      const doseTextSnap = techDoseDlp.trim();
+      const notesSnap = techNotes.trim();
+      const contrastSnap = techContrastUsed;
       setDicomFiles([]);
       setImagesManualEdit(false);
+
+      if (completed && autoRunAiCheck) {
+        await handleRunAiCheck({
+          images_acquired: validImagesCount,
+          contrast_used: contrastSnap,
+          dose_text: doseTextSnap,
+          tech_notes: notesSnap,
+          mpps_status: 'COMPLETED',
+        });
+      }
     } finally {
       setUploadStage('idle');
       setSubmitting(false);
@@ -392,20 +687,52 @@ export default function WorklistPage() {
             safety screening, and log exam timestamps
           </p>
         </div>
-        <button
-          type="button"
-          onClick={loadWorklist}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh MWL
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            title={
+              agentHealth?.online
+                ? `Project 5 LangGraph Acquire & Check Agent (${agentHealth.url}) · LLM: ${agentHealth.llm_mode || 'rules_fallback'} (${agentHealth.llm_model || 'gpt-5'}) · Checkpointer: ${agentHealth.checkpointer || 'sqlite'} · Protocols: ${agentHealth.protocol_count ?? '—'}`
+                : agentHealth?.error || 'Project 5 Acquire & Check Agent (:8091) is offline'
+            }
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ${
+              agentHealth?.online
+                ? 'bg-purple-50 text-purple-900 ring-purple-300'
+                : 'bg-amber-50 text-amber-800 ring-amber-300'
+            }`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                agentHealth?.online
+                  ? 'animate-pulse bg-emerald-500'
+                  : 'bg-amber-500'
+              }`}
+            />
+            <Bot className="h-3.5 w-3.5" />
+            {agentHealth?.online
+              ? agentHealth.llm_mode === 'openai'
+                ? `OpenAI · ${agentHealth.llm_model || 'gpt-5'}`
+                : `Rules Fallback · ${agentHealth.llm_model || 'gpt-5'} (no key)`
+              : 'Agent Offline (:8091)'}
+          </span>
+
+          <button
+            type="button"
+            onClick={loadWorklist}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh MWL
+          </button>
+        </div>
       </div>
 
       {!canOperate && currentUser && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900">
-          Viewing in read-only mode as <strong>{currentUser.role}</strong>.
-          Only Technologists and Admins can start/complete exams.
+          Exam execution is read-only for <strong>{currentUser.role}</strong>.
+          Only Technologists and Admins can start/complete exams
+          {canAcquireAi
+            ? ' — you can run AI Protocol / QC Checks and approve protocols.'
+            : '.'}
         </div>
       )}
 
@@ -529,6 +856,7 @@ export default function WorklistPage() {
                         <PregnancyBadge
                           status={item.pregnancy_screening_status}
                         />
+                        <AcquireWorklistPills acquireCheck={item.acquire_check} />
                       </div>
                       <PacsTierBadge
                         tier={item.pacs_tier}
@@ -662,6 +990,190 @@ export default function WorklistPage() {
                 </div>
               )}
 
+              {/* Purple AI Protocol Support Card */}
+              <div className="mt-4 rounded-xl border border-purple-300 bg-purple-50/60 p-3.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Sparkles className="h-4 w-4 text-purple-700" />
+                    <h3 className="font-bold text-purple-950">
+                      AI Protocol Support
+                    </h3>
+                    {selected.acquire_check?.payload?.protocol_support
+                      ?.radiologist_approval_required && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          selected.acquire_check.protocol_approval_status ===
+                            'approved' ||
+                          selected.acquire_check.payload.protocol_support
+                            .approval_status === 'approved'
+                            ? 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300'
+                            : 'bg-amber-100 text-amber-900 ring-1 ring-amber-300'
+                        }`}
+                      >
+                        {selected.acquire_check.protocol_approval_status ===
+                          'approved' ||
+                        selected.acquire_check.payload.protocol_support
+                          .approval_status === 'approved'
+                          ? 'Protocol Approved'
+                          : 'Radiologist Approval Required'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!canAcquireAi || aiProtocolLoading}
+                      onClick={handleAiProtocolCheck}
+                      className="inline-flex items-center gap-1 rounded-lg bg-purple-600 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm hover:bg-purple-700 disabled:cursor-not-allowed disabled:bg-purple-200 disabled:text-purple-500"
+                    >
+                      <Sparkles
+                        className={`h-3 w-3 ${aiProtocolLoading ? 'animate-spin' : ''}`}
+                      />
+                      {aiProtocolLoading ? 'Checking…' : 'AI Protocol Check'}
+                    </button>
+                    {selected.acquire_check?.payload?.protocol_support
+                      ?.radiologist_approval_required &&
+                      selected.acquire_check.protocol_approval_status !==
+                        'approved' &&
+                      selected.acquire_check.payload.protocol_support
+                        .approval_status !== 'approved' && (
+                        <button
+                          type="button"
+                          disabled={
+                            !canApproveProtocol || aiSignoffLoading !== null
+                          }
+                          title={
+                            canApproveProtocol
+                              ? 'Approve deviated protocol (Radiologist / Admin)'
+                              : 'Only Radiologist or Admin can approve deviated protocols'
+                          }
+                          onClick={() =>
+                            handleAiSignoff(
+                              selected.record_id,
+                              'approve_protocol'
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-400 bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-200 disabled:text-slate-500"
+                        >
+                          <CheckCircle2 className="h-3 w-3" />
+                          {aiSignoffLoading === 'approve_protocol'
+                            ? 'Approving…'
+                            : 'Approve Protocol'}
+                        </button>
+                      )}
+                  </div>
+                </div>
+
+                {selected.acquire_check?.payload?.protocol_support ? (
+                  <div className="mt-2.5 space-y-2 rounded-lg border border-purple-200 bg-white/90 p-2.5">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="font-mono text-[11px] font-bold text-purple-900">
+                          {
+                            selected.acquire_check.payload.protocol_support
+                              .recommended_protocol_id
+                          }{' '}
+                          —{' '}
+                          <span className="font-sans text-slate-900">
+                            {
+                              selected.acquire_check.payload.protocol_support
+                                .recommended_protocol_name
+                            }
+                          </span>
+                        </p>
+                        {(selected.acquire_check.payload.protocol_support
+                          .alternative_protocol_id ||
+                          selected.acquire_check.payload.protocol_support
+                            .alternative_protocol_name) && (
+                          <p className="mt-0.5 text-[11px] text-slate-600">
+                            Alternative:{' '}
+                            <span className="font-mono font-semibold text-slate-800">
+                              {
+                                selected.acquire_check.payload.protocol_support
+                                  .alternative_protocol_id
+                              }
+                            </span>{' '}
+                            {
+                              selected.acquire_check.payload.protocol_support
+                                .alternative_protocol_name
+                            }
+                          </p>
+                        )}
+                      </div>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          selected.acquire_check.payload.protocol_support
+                            .scanner_compatible
+                            ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                            : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
+                        }`}
+                      >
+                        {selected.acquire_check.payload.protocol_support
+                          .scanner_compatible
+                          ? 'Scanner Compatible'
+                          : 'Scanner Mismatch'}
+                      </span>
+                    </div>
+
+                    {selected.acquire_check.payload.protocol_support.reason && (
+                      <p className="text-[11px] text-slate-700">
+                        {selected.acquire_check.payload.protocol_support.reason}
+                      </p>
+                    )}
+
+                    {selected.acquire_check.payload.protocol_support.scanner_note && (
+                      <p className="text-[11px] text-slate-500">
+                        Scanner: {selected.acquire_check.payload.protocol_support.scanner_note}
+                      </p>
+                    )}
+
+                    {selected.acquire_check.payload.protocol_support
+                      .patient_adjustments?.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {selected.acquire_check.payload.protocol_support.patient_adjustments.map(
+                          (adj, idx) => (
+                            <span
+                              key={idx}
+                              className="rounded-md bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-purple-900"
+                            >
+                              {adj}
+                            </span>
+                          )
+                        )}
+                      </div>
+                    )}
+
+                    {selected.acquire_check.payload.acquisition_qc && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-purple-100 pt-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <AcquireWorklistPills
+                            acquireCheck={selected.acquire_check}
+                          />
+                          <span className="text-[10px] font-semibold text-slate-500">
+                            Status: {selected.acquire_check.status}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openQcReviewModal(selected.acquire_check)
+                          }
+                          className="font-semibold text-purple-700 underline hover:text-purple-900"
+                        >
+                          Open QC &amp; Dose Review
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="mt-1.5 text-[11px] text-purple-800">
+                    Run <strong>AI Protocol Check</strong> for pre-scan
+                    protocol selection, patient factor adjustments, and scanner
+                    compatibility verification.
+                  </p>
+                )}
+              </div>
+
               {/* Safety Screening Checklist */}
               <div className="mt-4 space-y-3 text-xs">
                 <h3 className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-slate-700">
@@ -780,12 +1292,40 @@ export default function WorklistPage() {
                     submitting ||
                     selected.order_status === 'Cancelled'
                   }
-                  onClick={() => setCompleteModalOpen(true)}
+                  onClick={openCompleteModal}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   Complete Exam (COMPLETED)
                 </button>
+
+                <button
+                  type="button"
+                  disabled={
+                    !canAcquireAi ||
+                    submitting ||
+                    aiCheckLoading ||
+                    selected.order_status === 'Cancelled'
+                  }
+                  onClick={() => handleRunAiCheck()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-purple-700 disabled:cursor-not-allowed disabled:bg-purple-200 disabled:text-purple-500"
+                >
+                  <Sparkles
+                    className={`h-3.5 w-3.5 ${aiCheckLoading ? 'animate-spin' : ''}`}
+                  />
+                  {aiCheckLoading ? 'Running AI Check…' : 'Run AI QC & Dose Check'}
+                </button>
+
+                {selected.acquire_check?.payload?.acquisition_qc && (
+                  <button
+                    type="button"
+                    onClick={() => openQcReviewModal(selected.acquire_check)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-purple-300 bg-purple-50 px-3 py-2 text-xs font-semibold text-purple-900 hover:bg-purple-100"
+                  >
+                    <Gauge className="h-3.5 w-3.5" />
+                    View AI QC Review
+                  </button>
+                )}
               </div>
             </div>
           ) : (
@@ -989,6 +1529,22 @@ export default function WorklistPage() {
                 />
               </div>
 
+              <label className="flex items-center gap-2 rounded-lg border border-purple-200 bg-purple-50/70 px-3 py-2 font-medium text-purple-950">
+                <input
+                  type="checkbox"
+                  checked={autoRunAiCheck}
+                  onChange={(e) => setAutoRunAiCheck(e.target.checked)}
+                  disabled={submitting}
+                  className="h-4 w-4 rounded border-purple-300 text-purple-600"
+                />
+                <span>
+                  Run AI QC &amp; Dose Check automatically
+                  <span className="ml-1 text-[11px] font-normal text-purple-700">
+                    ({agentHealth?.online ? 'Project 5 online' : 'Project 5 offline'})
+                  </span>
+                </span>
+              </label>
+
               <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
                 <button
                   type="button"
@@ -1014,6 +1570,586 @@ export default function WorklistPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* AI Acquisition QC & Dose Review Modal */}
+      {qcModalRecord && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-purple-300 bg-white shadow-2xl">
+            {(() => {
+              const payload = qcModalRecord.payload;
+              const proto = payload?.protocol_support;
+              const qc = payload?.acquisition_qc;
+              const dose = payload?.dose_stewardship;
+              const stage3 = payload?.handoffs?.stage3_reading;
+              const stage6 = payload?.handoffs?.stage6_equipment;
+              const readyForReading =
+                stage3?.ready_for_reading ?? payload?.ready_for_reading ?? false;
+              const scannerFault =
+                Boolean(qc?.scanner_fault_suspected) ||
+                Boolean(stage6?.scanner_fault_suspected);
+              const approvalRequired = Boolean(
+                proto?.radiologist_approval_required ??
+                  qcModalRecord.radiologist_approval_required === 1
+              );
+              const approvalStatus =
+                proto?.approval_status ||
+                qcModalRecord.protocol_approval_status ||
+                'not_required';
+              const protocolApproved = approvalStatus === 'approved';
+              const drlPct =
+                dose?.percent_of_drl ?? qcModalRecord.percent_of_drl ?? null;
+              const barPct =
+                drlPct !== null && Number.isFinite(drlPct)
+                  ? Math.min(100, Math.max(0, drlPct))
+                  : 0;
+
+              return (
+                <>
+                  <div className="flex items-center justify-between border-b border-purple-200 bg-purple-50 px-5 py-4">
+                    <div>
+                      <h3 className="flex flex-wrap items-center gap-2 text-base font-bold text-purple-950">
+                        <Sparkles className="h-4 w-4 text-purple-600" />
+                        AI Acquisition QC &amp; Dose Review —{' '}
+                        {qcModalRecord.accession_number}
+                        <span className="rounded-full bg-purple-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                          {qcModalRecord.status}
+                        </span>
+                        {payload?.llm_mode && (
+                          <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-purple-800 ring-1 ring-purple-200">
+                            {payload.llm_mode === 'openai'
+                              ? `OpenAI (${payload.llm_model || 'gpt-5'})`
+                              : 'Rules Fallback'}
+                          </span>
+                        )}
+                      </h3>
+                      <p className="text-xs text-purple-800">
+                        Thread{' '}
+                        <span className="font-mono">
+                          {qcModalRecord.thread_id || 'N/A'}
+                        </span>{' '}
+                        · Record{' '}
+                        <span className="font-mono">
+                          {qcModalRecord.record_id}
+                        </span>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={aiSignoffLoading !== null}
+                      onClick={() => setQcModalRecord(null)}
+                      className="rounded-lg p-1 text-purple-600 hover:bg-purple-100 disabled:opacity-40"
+                    >
+                      <X className="h-5 w-5" />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+                    {/* Stage 2 -> 6 Equipment Alert Banner */}
+                    {scannerFault && (
+                      <div className="flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 p-3.5 text-rose-950">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                        <div>
+                          <p className="font-bold uppercase tracking-wide text-rose-800">
+                            Stage 2 → 6 Equipment Service Alert (Scanner Fault Suspected)
+                          </p>
+                          <p className="mt-0.5 text-rose-900">
+                            Station AE:{' '}
+                            <span className="font-mono font-bold">
+                              {stage6?.station_ae ||
+                                stage6?.station_ae_title ||
+                                selected?.scheduled_station_ae_title ||
+                                'UNKNOWN_AE'}
+                            </span>
+                            {(stage6?.reason || stage6?.fault_details) &&
+                              ` · ${stage6?.reason || stage6?.fault_details}`}
+                          </p>
+                          {stage6?.recommended_action && (
+                            <p className="mt-0.5 text-[11px] font-semibold text-rose-800">
+                              Recommended Action: {stage6.recommended_action}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Stage 2 -> 3 Reading Handoff Banner */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          Stage 2 → 3 Reading Handoff
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                            readyForReading
+                              ? 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300'
+                              : 'bg-amber-100 text-amber-900 ring-1 ring-amber-300'
+                          }`}
+                        >
+                          {readyForReading ? 'Ready for Reading' : 'Hold'}
+                        </span>
+                      </div>
+                      {stage3?.hold_reason && !readyForReading && (
+                        <span className="text-[11px] font-medium text-amber-900">
+                          Hold Reason: {stage3.hold_reason}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Protocol Support Summary */}
+                    <div className="rounded-xl border border-purple-200 bg-purple-50/40 p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-bold text-purple-950">
+                          1. Protocol Support Summary
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {approvalRequired ? (
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                protocolApproved
+                                  ? 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300'
+                                  : 'bg-amber-100 text-amber-900 ring-1 ring-amber-300'
+                              }`}
+                            >
+                              {protocolApproved
+                                ? `Approved${proto?.approved_by ? ` by ${proto.approved_by}` : ''}`
+                                : 'Radiologist Approval Required'}
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                              Standard Protocol
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="mt-2 space-y-1 text-[11px] text-slate-700">
+                        <p>
+                          <span className="font-semibold">Recommended:</span>{' '}
+                          <span className="font-mono font-bold text-purple-900">
+                            {proto?.recommended_protocol_id ||
+                              qcModalRecord.recommended_protocol_id ||
+                              '—'}
+                          </span>{' '}
+                          {proto?.recommended_protocol_name ||
+                            qcModalRecord.recommended_protocol_name ||
+                            ''}
+                        </p>
+                        {(proto?.alternative_protocol_id ||
+                          proto?.alternative_protocol_name) && (
+                          <p>
+                            <span className="font-semibold">Alternative:</span>{' '}
+                            <span className="font-mono">
+                              {proto?.alternative_protocol_id}
+                            </span>{' '}
+                            {proto?.alternative_protocol_name}
+                          </p>
+                        )}
+                        {proto?.reason && (
+                          <p className="text-slate-600">{proto.reason}</p>
+                        )}
+                        {(proto?.patient_adjustments?.length ?? 0) > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-1">
+                            {proto!.patient_adjustments.map((adj, idx) => (
+                              <span
+                                key={idx}
+                                className="rounded bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-purple-900"
+                              >
+                                {adj}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Parallel Agents: Acquisition QC + Dose Stewardship */}
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      {/* Agent 2: Acquisition QC */}
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-bold text-slate-900">
+                            2. Acquisition QC
+                          </p>
+                          <span
+                            className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              qc?.result === 'PASS'
+                                ? 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300'
+                                : qc?.result === 'WARN'
+                                  ? 'bg-amber-100 text-amber-900 ring-1 ring-amber-300'
+                                  : 'bg-rose-100 text-rose-800 ring-1 ring-rose-300'
+                            }`}
+                          >
+                            {qc?.result || qcModalRecord.qc_result || 'N/A'}
+                          </span>
+                        </div>
+
+                        {qc ? (
+                          <div className="mt-2.5 space-y-2 text-[11px] text-slate-700">
+                            <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2">
+                              <div>
+                                <span className="text-slate-500">Images:</span>{' '}
+                                <strong className="font-mono">
+                                  {qc.actual_images} / {qc.expected_min_images}{' '}
+                                  min
+                                </strong>
+                              </div>
+                              <div>
+                                <span className="text-slate-500">Series:</span>{' '}
+                                <strong className="font-mono">
+                                  {qc.actual_series_count} /{' '}
+                                  {qc.expected_series_count}
+                                </strong>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap gap-1.5">
+                              <span
+                                className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                                  qc.completeness_ok
+                                    ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                                    : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
+                                }`}
+                              >
+                                Completeness:{' '}
+                                {qc.completeness_ok ? 'OK' : 'Incomplete'}
+                              </span>
+                              <span
+                                className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                                  qc.header_consistency_ok
+                                    ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                                    : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
+                                }`}
+                              >
+                                Headers:{' '}
+                                {qc.header_consistency_ok
+                                  ? 'Consistent'
+                                  : 'Mismatch'}
+                              </span>
+                            </div>
+
+                            {qc.issues?.length > 0 ? (
+                              <div className="rounded-lg bg-amber-50 p-2 text-amber-950 ring-1 ring-amber-200">
+                                <p className="font-bold">QC Issues:</p>
+                                <ul className="mt-0.5 list-disc pl-4">
+                                  {qc.issues.map((issue, idx) => (
+                                    <li key={idx}>{issue}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            ) : (
+                              <p className="text-emerald-700">
+                                No image quality or header consistency issues
+                                detected.
+                              </p>
+                            )}
+
+                            {qc.repeat_reason && (
+                              <p className="rounded-lg bg-rose-50 p-2 font-medium text-rose-900 ring-1 ring-rose-200">
+                                <strong>Repeat Reason:</strong>{' '}
+                                {qc.repeat_reason}
+                              </p>
+                            )}
+
+                            {qc.qc_notes_for_reader && (
+                              <p className="text-slate-600">
+                                <strong>Notes for Reader:</strong>{' '}
+                                {qc.qc_notes_for_reader}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="mt-2 text-[11px] text-slate-500">
+                            QC evaluation has not been executed yet.
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Agent 3: Dose Stewardship */}
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-bold text-slate-900">
+                            3. Dose Stewardship
+                          </p>
+                          <span
+                            className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              dose?.alert || qcModalRecord.dose_alert === 1
+                                ? 'bg-rose-100 text-rose-800 ring-1 ring-rose-300'
+                                : 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300'
+                            }`}
+                          >
+                            {dose?.alert || qcModalRecord.dose_alert === 1
+                              ? 'Dose Alert'
+                              : 'Within DRL'}
+                          </span>
+                        </div>
+
+                        {dose ? (
+                          <div className="mt-2.5 space-y-2 text-[11px] text-slate-700">
+                            {(dose.alert || qcModalRecord.dose_alert === 1) && (
+                              <div className="rounded-lg border border-rose-300 bg-gradient-to-r from-purple-50 to-rose-50 p-2.5 text-rose-950">
+                                <p className="font-bold text-rose-800">
+                                  ⚠ Dose Stewardship Alert
+                                </p>
+                                <p className="mt-0.5">
+                                  {dose.alert_reason ||
+                                    dose.alert_reasons?.join('; ') ||
+                                    'Exposure exceeded institutional DRL or clinical dose safety rule.'}
+                                </p>
+                              </div>
+                            )}
+
+                            {drlPct !== null && (
+                              <div>
+                                <div className="mb-1 flex items-center justify-between font-semibold">
+                                  <span>% of Reference DRL</span>
+                                  <span
+                                    className={`font-mono font-bold ${
+                                      drlPct > 100
+                                        ? 'text-rose-700'
+                                        : drlPct >= 80
+                                          ? 'text-amber-700'
+                                          : 'text-emerald-700'
+                                    }`}
+                                  >
+                                    {drlPct.toFixed(1)}%
+                                  </span>
+                                </div>
+                                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                                  <div
+                                    className={`h-full rounded-full transition-all ${
+                                      drlPct > 100
+                                        ? 'bg-rose-600'
+                                        : drlPct >= 80
+                                          ? 'bg-amber-500'
+                                          : 'bg-emerald-500'
+                                    }`}
+                                    style={{ width: `${barPct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2 font-mono">
+                              <div>
+                                <span className="font-sans text-slate-500">
+                                  CTDIvol:
+                                </span>{' '}
+                                <strong>
+                                  {dose.ctdivol_mgy ?? '—'}
+                                  {dose.drl_ctdivol_mgy
+                                    ? ` / ${dose.drl_ctdivol_mgy} mGy`
+                                    : ' mGy'}
+                                </strong>
+                              </div>
+                              <div>
+                                <span className="font-sans text-slate-500">
+                                  DLP:
+                                </span>{' '}
+                                <strong>
+                                  {dose.dlp_mgycm ?? '—'}
+                                  {dose.drl_dlp_mgycm
+                                    ? ` / ${dose.drl_dlp_mgycm}`
+                                    : ''}{' '}
+                                  mGy·cm
+                                </strong>
+                              </div>
+                              {dose.dap_gycm2 != null && (
+                                <div>
+                                  <span className="font-sans text-slate-500">
+                                    DAP:
+                                  </span>{' '}
+                                  <strong>
+                                    {dose.dap_gycm2}
+                                    {dose.drl_dap_gycm2
+                                      ? ` / ${dose.drl_dap_gycm2}`
+                                      : ''}{' '}
+                                    Gy·cm²
+                                  </strong>
+                                </div>
+                              )}
+                              <div>
+                                <span className="font-sans text-slate-500">
+                                  Cumulative DLP:
+                                </span>{' '}
+                                <strong>
+                                  {dose.cumulative_dlp_mgycm ?? '—'} mGy·cm
+                                </strong>
+                              </div>
+                            </div>
+
+                            <p>
+                              <span className="font-semibold">Contrast:</span>{' '}
+                              {dose.contrast_status ||
+                                (dose.contrast_used ? 'Administered' : 'None')}
+                            </p>
+                            {dose.summary && (
+                              <p className="text-slate-600">{dose.summary}</p>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="mt-2 text-[11px] text-slate-500">
+                            Dose metrics not evaluated yet.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Collapsible LangGraph Audit Trace */}
+                    <div className="rounded-xl border border-slate-200 bg-slate-50">
+                      <button
+                        type="button"
+                        onClick={() => setAuditTraceOpen((v) => !v)}
+                        className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-bold text-slate-700 hover:bg-slate-100"
+                      >
+                        <span className="flex items-center gap-1.5">
+                          {auditTraceOpen ? (
+                            <ChevronDown className="h-4 w-4" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4" />
+                          )}
+                          LangGraph Audit Trace (
+                          {payload?.audit_trace?.length ?? 0} steps)
+                        </span>
+                        <span className="font-mono text-[10px] font-normal text-slate-500">
+                          SqliteSaver Checkpoint
+                        </span>
+                      </button>
+                      {auditTraceOpen && (
+                        <div className="border-t border-slate-200 px-3.5 py-2.5">
+                          {(payload?.audit_trace?.length ?? 0) === 0 ? (
+                            <p className="text-[11px] text-slate-500">
+                              No trace entries recorded.
+                            </p>
+                          ) : (
+                            <ol className="list-decimal space-y-1 pl-4 font-mono text-[11px] text-slate-700">
+                              {payload!.audit_trace.map((entry, idx) => (
+                                <li key={idx}>{formatAuditEntry(entry)}</li>
+                              ))}
+                            </ol>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Reviewer Notes */}
+                    {canAcquireAi && (
+                      <div>
+                        <label className="mb-1 block font-semibold text-slate-700">
+                          Reviewer Decision Notes (optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={signoffNotes}
+                          onChange={(e) => setSignoffNotes(e.target.value)}
+                          placeholder="e.g. Verified coverage and DRL; releasing to reading queue"
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-purple-600 focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3.5">
+                    <button
+                      type="button"
+                      disabled={aiSignoffLoading !== null}
+                      onClick={() => setQcModalRecord(null)}
+                      className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                    >
+                      Close
+                    </button>
+
+                    {canAcquireAi && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={aiSignoffLoading !== null}
+                          onClick={() =>
+                            handleAiSignoff(
+                              qcModalRecord.record_id,
+                              'escalate'
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                        >
+                          <ShieldAlert className="h-3.5 w-3.5" />
+                          {aiSignoffLoading === 'escalate'
+                            ? 'Escalating…'
+                            : 'Escalate'}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={aiSignoffLoading !== null}
+                          onClick={() =>
+                            handleAiSignoff(
+                              qcModalRecord.record_id,
+                              'request_repeat'
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          {aiSignoffLoading === 'request_repeat'
+                            ? 'Requesting…'
+                            : 'Request Repeat Scan'}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={
+                            aiSignoffLoading !== null ||
+                            protocolApproved ||
+                            (approvalRequired && !canApproveProtocol)
+                          }
+                          title={
+                            protocolApproved
+                              ? 'Protocol already approved'
+                              : approvalRequired && !canApproveProtocol
+                                ? 'Radiologist or Admin role required to approve deviated protocol'
+                                : 'Approve protocol'
+                          }
+                          onClick={() =>
+                            handleAiSignoff(
+                              qcModalRecord.record_id,
+                              'approve_protocol'
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-purple-300 bg-purple-50 px-3 py-2 text-xs font-semibold text-purple-900 hover:bg-purple-100 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          {protocolApproved
+                            ? 'Protocol Approved'
+                            : approvalRequired && !canApproveProtocol
+                              ? 'Approve Protocol (Rad/Admin)'
+                              : aiSignoffLoading === 'approve_protocol'
+                                ? 'Approving…'
+                                : 'Approve Protocol'}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={aiSignoffLoading !== null}
+                          onClick={() =>
+                            handleAiSignoff(
+                              qcModalRecord.record_id,
+                              'sign_off'
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-4 py-2 text-xs font-semibold text-white hover:bg-purple-700 disabled:opacity-50"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          {aiSignoffLoading === 'sign_off'
+                            ? 'Signing Off…'
+                            : 'Sign Off & Release to Reading'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}

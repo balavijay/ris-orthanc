@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
       FROM encounters e
       INNER JOIN patients p ON p.mrn = e.mrn
       ${where}
-      ORDER BY e.encounter_start DESC
+      ORDER BY e.encounter_start DESC, e.rowid DESC
     `)
     .all(...params) as Array<Encounter & { patient_name: string }>;
 

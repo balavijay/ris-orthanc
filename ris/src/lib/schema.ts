@@ -1,4 +1,6 @@
 import type Database from 'better-sqlite3';
+import { nowIso } from './date-utils';
+import { withFloorTag } from './room-floors';
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS users (
@@ -175,6 +177,53 @@ CREATE TABLE IF NOT EXISTS app_settings (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS ai_schedule_proposals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  record_id TEXT NOT NULL,
+  accession_number TEXT NOT NULL,
+  thread_id TEXT UNIQUE NOT NULL,
+  status TEXT NOT NULL DEFAULT 'PENDING_CONFIRMATION' CHECK (status IN ('PENDING_CONFIRMATION','CONFIRMED','REJECTED')),
+  proposed_date TEXT NOT NULL,
+  proposed_time TEXT NOT NULL,
+  proposed_room TEXT NOT NULL,
+  proposed_ae_title TEXT NOT NULL,
+  proposed_floor TEXT,
+  completeness_status TEXT,
+  readiness_status TEXT,
+  confidence_score INTEGER NOT NULL DEFAULT 0,
+  rationale TEXT,
+  payload_json TEXT NOT NULL,
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (record_id) REFERENCES radiology_orders(record_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS acquire_check_records (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  record_id TEXT UNIQUE NOT NULL,
+  accession_number TEXT NOT NULL,
+  thread_id TEXT,
+  status TEXT NOT NULL DEFAULT 'PROTOCOL_ONLY' CHECK (status IN ('PROTOCOL_ONLY','PENDING_SIGNOFF','SIGNED_OFF','REPEAT_REQUESTED','ESCALATED')),
+  recommended_protocol_id TEXT,
+  recommended_protocol_name TEXT,
+  radiologist_approval_required INTEGER NOT NULL DEFAULT 0,
+  protocol_approval_status TEXT,
+  qc_result TEXT,
+  repeat_requested INTEGER NOT NULL DEFAULT 0,
+  dose_alert INTEGER NOT NULL DEFAULT 0,
+  dlp_mgycm REAL,
+  drl_dlp_mgycm REAL,
+  percent_of_drl REAL,
+  payload_json TEXT NOT NULL,
+  signed_off_by TEXT,
+  signed_off_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (record_id) REFERENCES radiology_orders(record_id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_orders_mrn ON radiology_orders(mrn);
 CREATE INDEX IF NOT EXISTS idx_orders_accession ON radiology_orders(accession_number);
 CREATE INDEX IF NOT EXISTS idx_orders_modality ON radiology_orders(modality);
@@ -188,6 +237,10 @@ CREATE INDEX IF NOT EXISTS idx_ai_drafts_record ON ai_drafts(record_id);
 CREATE INDEX IF NOT EXISTS idx_ai_drafts_study_uid ON ai_drafts(study_instance_uid);
 CREATE INDEX IF NOT EXISTS idx_hl7_msg_type ON hl7_messages(msg_type);
 CREATE INDEX IF NOT EXISTS idx_hl7_ack_status ON hl7_messages(ack_status);
+CREATE INDEX IF NOT EXISTS idx_ai_sched_record_status ON ai_schedule_proposals(record_id, status);
+CREATE INDEX IF NOT EXISTS idx_ai_sched_date_status ON ai_schedule_proposals(proposed_date, status);
+CREATE INDEX IF NOT EXISTS idx_acquire_check_status ON acquire_check_records(status);
+CREATE INDEX IF NOT EXISTS idx_acquire_check_qc ON acquire_check_records(qc_result);
 `;
 
 function ensureColumn(
@@ -259,4 +312,39 @@ export function ensureSchema(db: Database.Database): void {
   ensureColumn(db, 'radiology_reports', 'critical_ack_at', 'TEXT');
   ensureColumn(db, 'radiology_reports', 'distributed_channels', 'TEXT');
   ensureColumn(db, 'radiology_reports', 'distributed_at', 'TEXT');
+
+  // Idempotently append canonical floor tags to scheduled_location values missing a floor suffix
+  const untaggedLocations = db
+    .prepare(
+      `SELECT record_id, scheduled_location
+       FROM radiology_orders
+       WHERE scheduled_location IS NOT NULL
+         AND TRIM(scheduled_location) != ''
+         AND lower(TRIM(scheduled_location)) NOT LIKE '%(ground floor)'
+         AND lower(TRIM(scheduled_location)) NOT LIKE '%(1st floor)'
+         AND lower(TRIM(scheduled_location)) NOT LIKE '%(2nd floor)'
+         AND lower(TRIM(scheduled_location)) NOT LIKE '%(3rd floor)'`
+    )
+    .all() as Array<{ record_id: string; scheduled_location: string }>;
+
+  if (untaggedLocations.length > 0) {
+    const updateLocation = db.prepare(
+      'UPDATE radiology_orders SET scheduled_location = ? WHERE record_id = ?'
+    );
+    db.transaction(() => {
+      for (const row of untaggedLocations) {
+        updateLocation.run(withFloorTag(row.scheduled_location), row.record_id);
+      }
+    })();
+  }
+
+  db.prepare(
+    `INSERT OR IGNORE INTO app_settings (key, value, updated_by, updated_at)
+     VALUES ('order_access_agent_url', 'http://127.0.0.1:8090', 'system', ?)`
+  ).run(nowIso());
+
+  db.prepare(
+    `INSERT OR IGNORE INTO app_settings (key, value, updated_by, updated_at)
+     VALUES ('acquire_check_agent_url', 'http://127.0.0.1:8091', 'system', ?)`
+  ).run(nowIso());
 }

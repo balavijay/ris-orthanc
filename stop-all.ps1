@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Stops the local Orthanc Active, Orthanc Archive, and RIS Next.js processes started by start-all.ps1.
+  Stops the local Orthanc Active, Orthanc Archive, RIS Next.js, Order & Access Agent, and Acquire & Check Agent processes started by start-all.ps1.
 #>
 param(
     [switch]$Quiet
@@ -27,14 +27,16 @@ if (Test-Path $PidFile) {
         Stop-ProcTree -TargetPid ([int]$pids.orthancActive) -Label "orthanc-active"
         Stop-ProcTree -TargetPid ([int]$pids.orthancArchive) -Label "orthanc-archive"
         Stop-ProcTree -TargetPid ([int]$pids.ris) -Label "ris"
+        Stop-ProcTree -TargetPid ([int]$pids.orderAccessAgent) -Label "order-access-agent"
+        Stop-ProcTree -TargetPid ([int]$pids.acquireCheckAgent) -Label "acquire-check-agent"
     } catch {
         if (-not $Quiet) { Write-Warning "Could not parse $PidFile" }
     }
     Remove-Item -Force $PidFile -ErrorAction SilentlyContinue
 }
 
-# Also clear any lingering listeners on ports 3006, 8042, 8043 owned by local dev runs
-foreach ($port in @(3006, 8042, 8043)) {
+# Also clear any lingering listeners on ports 3006, 8042, 8043, 8090, 8091 owned by local dev runs
+foreach ($port in @(3006, 8042, 8043, 8090, 8091)) {
     $conns = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
     foreach ($c in $conns) {
         if ($c.OwningProcess -gt 0) {
@@ -47,5 +49,5 @@ foreach ($port in @(3006, 8042, 8043)) {
 }
 
 if (-not $Quiet) {
-    Write-Host "All local RIS & Orthanc services stopped." -ForegroundColor Green
+    Write-Host "All local RIS, Orthanc, Order-Access & Acquire-Check Agent services stopped." -ForegroundColor Green
 }
