@@ -1,6 +1,6 @@
    ▲ Next.js 15.5.29
    - Local:        http://localhost:3006
-   - Network:      http://172.24.16.1:3006
+   - Network:      http://192.168.88.8:3006
 
  ✓ Starting...
- ✓ Ready in 1641ms
+ ✓ Ready in 20.9s

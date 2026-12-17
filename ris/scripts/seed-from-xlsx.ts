@@ -138,21 +138,21 @@ async function main() {
 
   const seededUsers = [
     {
-      username: 'radiologist',
-      password_hash: await bcrypt.hash('Radio@123', 10),
-      full_name: 'Dr. Victor Sterling',
-      role: 'RADIOLOGIST',
-      provider_or_tech_id: 'RAD-901',
-      department: 'Diagnostic Radiology',
-      created_at: seedNow,
-    },
-    {
       username: 'doctor',
       password_hash: await bcrypt.hash('Doctor@123', 10),
       full_name: 'Dr. Aris Thorne',
       role: 'DOCTOR',
       provider_or_tech_id: 'PRV-4410',
       department: 'Internal Medicine',
+      created_at: seedNow,
+    },
+    {
+      username: 'sofia',
+      password_hash: await bcrypt.hash('Sched@123', 10),
+      full_name: 'Sofia Martin',
+      role: 'SCHEDULING_COORDINATOR',
+      provider_or_tech_id: 'SCH-301',
+      department: 'Patient Scheduling & Front Desk',
       created_at: seedNow,
     },
     {
@@ -165,21 +165,21 @@ async function main() {
       created_at: seedNow,
     },
     {
+      username: 'radiologist',
+      password_hash: await bcrypt.hash('Radio@123', 10),
+      full_name: 'Dr. Victor Sterling',
+      role: 'RADIOLOGIST',
+      provider_or_tech_id: 'RAD-901',
+      department: 'Diagnostic Radiology',
+      created_at: seedNow,
+    },
+    {
       username: 'admin',
       password_hash: await bcrypt.hash('Admin@123', 10),
       full_name: 'Sarah Jenkins',
       role: 'ADMIN',
       provider_or_tech_id: 'ADM-001',
       department: 'RIS / PACS Administration',
-      created_at: seedNow,
-    },
-    {
-      username: 'sofia',
-      password_hash: await bcrypt.hash('Sched@123', 10),
-      full_name: 'Sofia Martin',
-      role: 'SCHEDULING_COORDINATOR',
-      provider_or_tech_id: 'SCH-301',
-      department: 'Patient Scheduling & Front Desk',
       created_at: seedNow,
     },
   ];
@@ -287,6 +287,7 @@ async function main() {
       DELETE FROM encounters;
       DELETE FROM patients;
       DELETE FROM users;
+      DELETE FROM sqlite_sequence WHERE name = 'users';
     `);
 
     for (const u of seededUsers) {

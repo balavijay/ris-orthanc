@@ -1,3 +1,0 @@
-INFO:     127.0.0.1:54470 - "GET /health HTTP/1.1" 200 OK
-INFO:     127.0.0.1:54508 - "POST /api/v1/proposals/oa-REC-2026-164809-1797426029534/decision HTTP/1.1" 200 OK
-INFO:     127.0.0.1:54508 - "GET /health HTTP/1.1" 200 OK

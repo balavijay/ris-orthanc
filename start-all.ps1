@@ -56,15 +56,69 @@ function Start-BgProcess {
     return $proc.Id
 }
 
+function Resolve-OrthancPython {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    $orthancVenvDir = Join-Path $Root "orthanc-active\.venv"
+    $orthancVenvPython = Join-Path $orthancVenvDir "Scripts\python.exe"
+    if (Test-Path $orthancVenvPython) {
+        $candidates.Add($orthancVenvPython)
+    }
+
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        if (Get-Command py -ErrorAction SilentlyContinue) {
+            $pyLines = @(& py -3 -c "import sys; print(sys.executable)" 2>$null)
+            $pyExe = if ($LASTEXITCODE -eq 0 -and $pyLines.Count -gt 0) { "$($pyLines[0])".Trim() } else { "" }
+            if ($pyExe -and (Test-Path $pyExe)) {
+                $candidates.Add($pyExe)
+            }
+        }
+
+        $cmdPy = Get-Command python -ErrorAction SilentlyContinue
+        if ($cmdPy -and $cmdPy.Source) {
+            $candidates.Add($cmdPy.Source)
+        }
+
+        foreach ($exe in ($candidates | Select-Object -Unique)) {
+            $resLines = @(& $exe -c "import numpy, pydicom, pynetdicom, requests, sys; print(sys.executable)" 2>$null)
+            if ($LASTEXITCODE -eq 0) {
+                $resolved = if ($resLines.Count -gt 0) { "$($resLines[0])".Trim() } else { "" }
+                if ($resolved -and (Test-Path $resolved)) {
+                    return $resolved
+                }
+                return $exe
+            }
+        }
+    } finally {
+        $ErrorActionPreference = $prevPref
+    }
+
+    $basePy = if ($candidates.Count -gt 0) { $candidates[0] } else { "python" }
+    Write-Host "[Orthanc] Creating virtual environment and installing PACS dependencies..." -ForegroundColor Cyan
+    & $basePy -m venv $orthancVenvDir | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to create Orthanc virtual environment at $orthancVenvDir"
+    }
+    $reqPath = Join-Path $Root "orthanc-active\scripts\requirements.txt"
+    & $orthancVenvPython -m pip install -r $reqPath | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to install Orthanc dependencies from $reqPath"
+    }
+    return $orthancVenvPython
+}
+
+$OrthancPython = Resolve-OrthancPython
+
 $ActivePid = Start-BgProcess `
     -Name "orthanc-active" `
-    -FilePath "python" `
+    -FilePath $OrthancPython `
     -ArgumentList @("scripts\orthanc_server.py") `
     -WorkingDirectory (Join-Path $Root "orthanc-active")
 
 $ArchivePid = Start-BgProcess `
     -Name "orthanc-archive" `
-    -FilePath "python" `
+    -FilePath $OrthancPython `
     -ArgumentList @("scripts\orthanc_server.py") `
     -WorkingDirectory (Join-Path $Root "orthanc-archive")
 
