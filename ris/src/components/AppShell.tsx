@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   Activity,
   CalendarClock,
+  ClipboardCheck,
   ClipboardList,
   Database,
   FileText,
@@ -46,6 +47,13 @@ const NAV_ITEMS: NavItem[] = [
     badge: 'MWL',
   },
   { href: '/reports', label: 'Reporting Workstation', icon: FileText },
+  {
+    href: '/follow-ups',
+    label: 'Follow-Up & Close',
+    icon: ClipboardCheck,
+    badge: 'IFFA',
+    roles: ['ADMIN', 'SCHEDULING_COORDINATOR', 'RADIOLOGIST', 'DOCTOR'],
+  },
   {
     href: '/pacs',
     label: 'PACS & Archive Manager',
@@ -94,8 +102,14 @@ export function AppShell({
 
   const redirectTarget: string | null =
     user.role === 'SCHEDULING_COORDINATOR' &&
+    pathname !== '/dashboard' &&
+    !pathname.startsWith('/dashboard/') &&
+    pathname !== '/patients' &&
+    !pathname.startsWith('/patients/') &&
     pathname !== '/schedule' &&
-    !pathname.startsWith('/schedule/')
+    !pathname.startsWith('/schedule/') &&
+    pathname !== '/follow-ups' &&
+    !pathname.startsWith('/follow-ups/')
       ? '/schedule'
       : user.role === 'DOCTOR' &&
           (pathname === '/schedule' ||
@@ -108,6 +122,8 @@ export function AppShell({
               pathname.startsWith('/schedule/') ||
               pathname === '/reports' ||
               pathname.startsWith('/reports/') ||
+              pathname === '/follow-ups' ||
+              pathname.startsWith('/follow-ups/') ||
               pathname === '/hl7' ||
               pathname.startsWith('/hl7/'))
           ? '/dashboard'
@@ -139,7 +155,12 @@ export function AppShell({
 
   const visibleNav = NAV_ITEMS.filter((item) => {
     if (user.role === 'SCHEDULING_COORDINATOR') {
-      return item.href === '/schedule';
+      return (
+        item.href === '/dashboard' ||
+        item.href === '/patients' ||
+        item.href === '/schedule' ||
+        item.href === '/follow-ups'
+      );
     }
     if (user.role === 'DOCTOR') {
       return (

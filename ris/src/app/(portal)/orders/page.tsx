@@ -1,17 +1,20 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Archive,
   ArchiveRestore,
   Ban,
   ClipboardList,
   Eye,
   FileSearch,
+  Info,
   Plus,
   RefreshCw,
   Search,
   ShieldAlert,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -53,6 +56,45 @@ interface ProcedurePreset {
   protocol_name: string;
   ae_title: string;
   location: string;
+}
+
+interface PatientOption extends Patient {
+  order_count?: number;
+  accession_numbers?: string[];
+}
+
+interface ExamDraftItem {
+  id: string;
+  requested_procedure_code: string;
+  requested_procedure_description: string;
+  modality: string;
+  body_site: string;
+  laterality: string;
+  clinical_indication: string;
+  priority: string;
+  contrast_planned: string;
+  protocol_name: string;
+  scheduled_station_ae_title: string;
+  scheduled_location: string;
+  scheduled_date_time: string;
+}
+
+function createInitialExamItem(_offsetHours = 1): ExamDraftItem {
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    requested_procedure_code: '71260',
+    requested_procedure_description: 'CT Chest w/ IV Contrast',
+    modality: 'CT',
+    body_site: 'Chest',
+    laterality: 'Bilateral',
+    clinical_indication: '',
+    priority: 'Routine',
+    contrast_planned: 'Y',
+    protocol_name: 'CHEST_PE_CONTRAST',
+    scheduled_station_ae_title: 'DAL_CT_ED1',
+    scheduled_location: 'ED CT Suite 1 (ground floor)',
+    scheduled_date_time: '',
+  };
 }
 
 const PROCEDURE_PRESETS: ProcedurePreset[] = [
@@ -211,9 +253,11 @@ function defaultOrderComparator(
 
 export default function OrdersPage() {
   const [orders, setOrders] = useState<RadiologyOrderWithContext[]>([]);
-  const [patients, setPatients] = useState<Patient[]>([]);
+  const [patients, setPatients] = useState<PatientOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
+  const newOrderMrnRef = useRef<string | null>(null);
+  const autoOpenedMrnRef = useRef(false);
 
   // Filters
   const [search, setSearch] = useState('');
@@ -231,29 +275,19 @@ export default function OrdersPage() {
   // Transferring state
   const [transferringId, setTransferringId] = useState<string | null>(null);
 
-  // New Order Drawer
+  // New Order Drawer (Multi-Exam under 1 MRN)
   const [newOrderOpen, setNewOrderOpen] = useState(false);
   const [submittingOrder, setSubmittingOrder] = useState(false);
-  const [orderForm, setOrderForm] = useState({
+  const [orderSafety, setOrderSafety] = useState({
     mrn: '',
-    requested_procedure_code: '71260',
-    requested_procedure_description: 'CT Chest w/ IV Contrast',
-    modality: 'CT',
-    body_site: 'Chest',
-    laterality: 'Bilateral',
-    clinical_indication: '',
-    priority: 'Routine',
-    contrast_planned: 'Y',
-    protocol_name: 'CHEST_PE_CONTRAST',
-    scheduled_station_ae_title: 'DAL_CT_ED1',
-    scheduled_location: 'ED CT Suite 1 (ground floor)',
-    scheduled_date_time: new Date(Date.now() + 3600 * 1000)
-      .toISOString()
-      .slice(0, 16),
     allergy_status: 'NKDA',
     contrast_reaction_history: 'None',
     pregnancy_screening_status: 'N/A',
   });
+  const [examItems, setExamItems] = useState<ExamDraftItem[]>(() => [
+    createInitialExamItem(1),
+  ]);
+  const [activeExamIndex, setActiveExamIndex] = useState(0);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
@@ -265,6 +299,12 @@ export default function OrdersPage() {
   }, []);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const mrnParam = params.get('newOrderMrn')?.trim();
+    if (mrnParam) {
+      newOrderMrnRef.current = mrnParam;
+    }
+
     fetch('/api/auth/me')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -276,10 +316,20 @@ export default function OrdersPage() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d?.patients) {
-          setPatients(d.patients);
-          if (d.patients.length > 0) {
-            setOrderForm((prev) =>
-              prev.mrn ? prev : { ...prev, mrn: d.patients[0].mrn }
+          const list = d.patients as PatientOption[];
+          setPatients(list);
+          const prefillMrn = newOrderMrnRef.current;
+          if (
+            prefillMrn &&
+            !autoOpenedMrnRef.current &&
+            list.some((p) => p.mrn === prefillMrn)
+          ) {
+            autoOpenedMrnRef.current = true;
+            setOrderSafety((prev) => ({ ...prev, mrn: prefillMrn }));
+            setNewOrderOpen(true);
+          } else if (list.length > 0) {
+            setOrderSafety((prev) =>
+              prev.mrn ? prev : { ...prev, mrn: list[0].mrn }
             );
           }
         }
@@ -415,6 +465,85 @@ export default function OrdersPage() {
     }
   }
 
+  const selectedPatientExistingOrders = useMemo(() => {
+    if (!orderSafety.mrn) return [];
+    return orders.filter((o) => o.mrn === orderSafety.mrn);
+  }, [orders, orderSafety.mrn]);
+
+  const selectedPatientOption = useMemo(
+    () => patients.find((p) => p.mrn === orderSafety.mrn) ?? null,
+    [patients, orderSafety.mrn]
+  );
+
+  const selectedPatientAccessions = useMemo(() => {
+    if (selectedPatientOption?.accession_numbers?.length) {
+      return selectedPatientOption.accession_numbers;
+    }
+    return selectedPatientExistingOrders.map((o) => o.accession_number);
+  }, [selectedPatientOption, selectedPatientExistingOrders]);
+
+  const duplicateModalityBodyNotices = useMemo(() => {
+    if (!orderSafety.mrn) return [];
+    const activeExisting = selectedPatientExistingOrders.filter(
+      (o) => (o.order_status || '').toLowerCase() !== 'cancelled'
+    );
+    const notices: string[] = [];
+    examItems.forEach((item, idx) => {
+      const mod = item.modality.trim().toUpperCase();
+      const site = item.body_site.trim().toLowerCase();
+      if (!mod || !site) return;
+      const match = activeExisting.find(
+        (o) =>
+          o.modality.trim().toUpperCase() === mod &&
+          (o.body_site || '').trim().toLowerCase() === site
+      );
+      if (match) {
+        notices.push(
+          `Exam #${idx + 1} (${mod} · ${item.body_site}) matches existing active exam ${match.accession_number} (${match.order_status}).`
+        );
+      }
+    });
+    return notices;
+  }, [orderSafety.mrn, selectedPatientExistingOrders, examItems]);
+
+  function updateExamItem(index: number, patch: Partial<ExamDraftItem>) {
+    setExamItems((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item))
+    );
+  }
+
+  function addExamCard(preset?: ProcedurePreset) {
+    setExamItems((prev) => {
+      const nextIndex = prev.length;
+      const base = createInitialExamItem(nextIndex + 1);
+      const nextItem: ExamDraftItem = preset
+        ? {
+            ...base,
+            requested_procedure_code: preset.code,
+            requested_procedure_description: preset.description,
+            modality: preset.modality,
+            body_site: preset.body_site,
+            laterality: preset.laterality,
+            contrast_planned: preset.contrast_planned,
+            protocol_name: preset.protocol_name,
+            scheduled_station_ae_title: preset.ae_title,
+            scheduled_location: preset.location,
+          }
+        : base;
+      setActiveExamIndex(nextIndex);
+      return [...prev, nextItem];
+    });
+  }
+
+  function removeExamCard(index: number) {
+    setExamItems((prev) => {
+      if (prev.length <= 1) return prev;
+      const next = prev.filter((_, idx) => idx !== index);
+      setActiveExamIndex((cur) => Math.min(cur, next.length - 1));
+      return next;
+    });
+  }
+
   async function handleCreateOrder(e: React.FormEvent) {
     e.preventDefault();
     setSubmittingOrder(true);
@@ -422,7 +551,31 @@ export default function OrdersPage() {
       const res = await fetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(orderForm),
+        body: JSON.stringify({
+          mrn: orderSafety.mrn,
+          allergy_status: orderSafety.allergy_status,
+          contrast_reaction_history: orderSafety.contrast_reaction_history,
+          pregnancy_screening_status: orderSafety.pregnancy_screening_status,
+          exams: examItems.map((item) => {
+            const schedDt = item.scheduled_date_time.trim();
+            return {
+              requested_procedure_code: item.requested_procedure_code,
+              requested_procedure_description:
+                item.requested_procedure_description,
+              modality: item.modality,
+              body_site: item.body_site,
+              laterality: item.laterality,
+              clinical_indication: item.clinical_indication,
+              priority: item.priority,
+              order_status: schedDt ? 'Scheduled' : 'Ordered',
+              contrast_planned: item.contrast_planned,
+              protocol_name: item.protocol_name,
+              scheduled_station_ae_title: item.scheduled_station_ae_title,
+              scheduled_location: item.scheduled_location,
+              scheduled_date_time: schedDt || undefined,
+            };
+          }),
+        }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -433,25 +586,44 @@ export default function OrdersPage() {
         });
         return;
       }
+      const createdList: RadiologyOrderWithContext[] = Array.isArray(
+        json.orders
+      )
+        ? json.orders
+        : json.order
+          ? [json.order]
+          : [];
+      const accs = createdList.map((o) => o.accession_number).filter(Boolean);
+      const mwlSyncedCount = Array.isArray(json.mwlSyncs)
+        ? json.mwlSyncs.filter((m: { synced?: boolean }) => m.synced).length
+        : json.mwlSync?.synced
+          ? 1
+          : 0;
       pushToast({
         type: 'success',
-        title: `Order ${json.order?.accession_number} placed`,
-        description:
-          json.mwlSync?.message ||
-          (json.mwlSync?.synced
-            ? 'Synced to Orthanc Active MWL'
-            : 'Saved in RIS (MWL sync offline)'),
+        title:
+          accs.length > 1
+            ? `${accs.length} Exams Placed under ${orderSafety.mrn}`
+            : `Order ${accs[0] || ''} placed under ${orderSafety.mrn}`,
+        description: `ACC#: ${accs.join(', ')} · MWL synced: ${mwlSyncedCount}/${createdList.length || 1}`,
       });
       setNewOrderOpen(false);
+      setExamItems([createInitialExamItem(1)]);
+      setActiveExamIndex(0);
       fetchOrders();
+      fetch('/api/patients')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.patients) setPatients(d.patients);
+        })
+        .catch(() => {});
     } finally {
       setSubmittingOrder(false);
     }
   }
 
   function applyPreset(preset: ProcedurePreset) {
-    setOrderForm((prev) => ({
-      ...prev,
+    updateExamItem(activeExamIndex, {
       requested_procedure_code: preset.code,
       requested_procedure_description: preset.description,
       modality: preset.modality,
@@ -461,7 +633,7 @@ export default function OrdersPage() {
       protocol_name: preset.protocol_name,
       scheduled_station_ae_title: preset.ae_title,
       scheduled_location: preset.location,
-    }));
+    });
   }
 
   const canCreateOrder =
@@ -1382,22 +1554,24 @@ export default function OrdersPage() {
         </div>
       )}
 
-      {/* New Order Slide-Over Drawer (Doctor / Admin) */}
+      {/* New Order Slide-Over Drawer (Doctor / Admin · Multi-Exam under 1 MRN) */}
       {newOrderOpen && (
         <div className="fixed inset-0 z-40 flex justify-end">
           <div
             className="fixed inset-0 bg-slate-900/50"
             onClick={() => setNewOrderOpen(false)}
           />
-          <div className="relative z-50 flex h-full w-full max-w-xl flex-col bg-white shadow-2xl">
+          <div className="relative z-50 flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 bg-slate-900 px-6 py-4 text-white">
               <div className="flex items-center gap-2">
                 <ClipboardList className="h-5 w-5 text-sky-400" />
                 <div>
-                  <h2 className="text-base font-bold">Place New Imaging Order</h2>
+                  <h2 className="text-base font-bold">
+                    Place Imaging Order(s) under 1 MRN
+                  </h2>
                   <p className="text-xs text-slate-400">
-                    Creates RIS order & pushes MWL worklist item to Orthanc
-                    Active
+                    Each exam receives a unique ACC# &amp; StudyInstanceUID and
+                    pushes to Orthanc Active MWL
                   </p>
                 </div>
               </div>
@@ -1414,39 +1588,16 @@ export default function OrdersPage() {
               onSubmit={handleCreateOrder}
               className="flex-1 space-y-4 overflow-y-auto p-6 text-xs"
             >
-              {/* CPT Quick Presets */}
-              <div>
-                <p className="mb-1.5 font-bold uppercase tracking-wider text-slate-500">
-                  CPT / Procedure Quick Presets
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {PROCEDURE_PRESETS.map((p) => (
-                    <button
-                      key={p.code}
-                      type="button"
-                      onClick={() => applyPreset(p)}
-                      className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
-                        orderForm.requested_procedure_code === p.code
-                          ? 'border-sky-600 bg-sky-50 text-sky-800'
-                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      <span className="font-mono font-bold">{p.modality}</span>{' '}
-                      {p.description}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
+              {/* Patient (MRN) Selector */}
               <div>
                 <label className="mb-1 block font-semibold text-slate-700">
                   Patient (MRN) *
                 </label>
                 <select
                   required
-                  value={orderForm.mrn}
+                  value={orderSafety.mrn}
                   onChange={(e) =>
-                    setOrderForm({ ...orderForm, mrn: e.target.value })
+                    setOrderSafety({ ...orderSafety, mrn: e.target.value })
                   }
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 >
@@ -1458,232 +1609,386 @@ export default function OrdersPage() {
                     </option>
                   ))}
                 </select>
+
+                {/* Non-blocking Existing Exam Count & ACCs Info Banner */}
+                {orderSafety.mrn && (
+                  <div className="mt-2 flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11px] text-sky-950">
+                    <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-600" />
+                    <div>
+                      <span className="font-semibold">
+                        Existing exams for {orderSafety.mrn}:{' '}
+                        {selectedPatientOption?.order_count ??
+                          selectedPatientAccessions.length}
+                      </span>
+                      {selectedPatientAccessions.length > 0 ? (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {selectedPatientAccessions.map((acc) => (
+                            <span
+                              key={acc}
+                              className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-800 ring-1 ring-sky-200"
+                            >
+                              {acc}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="ml-1 text-sky-800">
+                          (No prior imaging orders on record)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {duplicateModalityBodyNotices.length > 0 && (
+                  <div className="mt-2 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <div className="space-y-0.5">
+                      <p className="font-semibold">
+                        Similar active exam notice (non-blocking):
+                      </p>
+                      {duplicateModalityBodyNotices.map((msg) => (
+                        <p key={msg}>{msg}</p>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div>
-                  <label className="mb-1 block font-semibold text-slate-700">
-                    Modality *
-                  </label>
-                  <select
-                    value={orderForm.modality}
-                    onChange={(e) =>
-                      setOrderForm({ ...orderForm, modality: e.target.value })
-                    }
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-                  >
-                    <option value="CT">CT</option>
-                    <option value="MR">MR</option>
-                    <option value="US">US</option>
-                    <option value="CR">CR</option>
-                    <option value="DX">DX</option>
-                    <option value="MG">MG</option>
-                    <option value="PT">PT</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block font-semibold text-slate-700">
-                    CPT Code
-                  </label>
-                  <input
-                    value={orderForm.requested_procedure_code}
-                    onChange={(e) =>
-                      setOrderForm({
-                        ...orderForm,
-                        requested_procedure_code: e.target.value,
-                      })
-                    }
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block font-semibold text-slate-700">
-                    Priority
-                  </label>
-                  <select
-                    value={orderForm.priority}
-                    onChange={(e) =>
-                      setOrderForm({ ...orderForm, priority: e.target.value })
-                    }
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-                  >
-                    <option value="Routine">Routine</option>
-                    <option value="Urgent">Urgent</option>
-                    <option value="STAT">STAT</option>
-                  </select>
-                </div>
-              </div>
-
+              {/* CPT Quick Presets (populates active exam card or quick-adds) */}
               <div>
-                <label className="mb-1 block font-semibold text-slate-700">
-                  Procedure Description *
-                </label>
-                <input
-                  required
-                  value={orderForm.requested_procedure_description}
-                  onChange={(e) =>
-                    setOrderForm({
-                      ...orderForm,
-                      requested_procedure_description: e.target.value,
-                    })
-                  }
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
-                />
+                <div className="mb-1.5 flex items-center justify-between">
+                  <p className="font-bold uppercase tracking-wider text-slate-500">
+                    CPT / Procedure Quick Presets (applies to Exam #
+                    {activeExamIndex + 1})
+                  </p>
+                  <span className="text-[10px] text-slate-400">
+                    Click preset to fill · click + to add as new exam
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {PROCEDURE_PRESETS.map((p) => {
+                    const isSelected =
+                      examItems[activeExamIndex]?.requested_procedure_code ===
+                      p.code;
+                    return (
+                      <div
+                        key={p.code}
+                        className={`inline-flex items-center overflow-hidden rounded-md border transition ${
+                          isSelected
+                            ? 'border-sky-600 bg-sky-50 text-sky-800'
+                            : 'border-slate-200 bg-slate-50 text-slate-700'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => applyPreset(p)}
+                          className="px-2 py-1 text-[11px] font-medium hover:bg-sky-100/60"
+                        >
+                          <span className="font-mono font-bold">
+                            {p.modality}
+                          </span>{' '}
+                          {p.description}
+                        </button>
+                        <button
+                          type="button"
+                          title={`Add ${p.description} as a new exam card`}
+                          onClick={() => addExamCard(p)}
+                          className="border-l border-slate-200 px-1.5 py-1 text-sky-700 hover:bg-sky-100"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div>
-                  <label className="mb-1 block font-semibold text-slate-700">
-                    Body Site
-                  </label>
-                  <input
-                    value={orderForm.body_site}
-                    onChange={(e) =>
-                      setOrderForm({ ...orderForm, body_site: e.target.value })
-                    }
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block font-semibold text-slate-700">
-                    Laterality
-                  </label>
-                  <select
-                    value={orderForm.laterality}
-                    onChange={(e) =>
-                      setOrderForm({ ...orderForm, laterality: e.target.value })
-                    }
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+              {/* Multi-Exam Cards */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="font-bold uppercase tracking-wider text-slate-600">
+                    Ordered Exams ({examItems.length})
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => addExamCard()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-100"
                   >
-                    <option value="Midline">Midline</option>
-                    <option value="Bilateral">Bilateral</option>
-                    <option value="Left">Left</option>
-                    <option value="Right">Right</option>
-                    <option value="N/A">N/A</option>
-                  </select>
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Another Exam
+                  </button>
                 </div>
-                <div>
-                  <label className="mb-1 block font-semibold text-slate-700">
-                    Contrast Planned
-                  </label>
-                  <select
-                    value={orderForm.contrast_planned}
-                    onChange={(e) =>
-                      setOrderForm({
-                        ...orderForm,
-                        contrast_planned: e.target.value,
-                      })
-                    }
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-                  >
-                    <option value="N">No (N)</option>
-                    <option value="Y">Yes — IV/Oral (Y)</option>
-                  </select>
-                </div>
+
+                {examItems.map((item, idx) => {
+                  const isActive = idx === activeExamIndex;
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => setActiveExamIndex(idx)}
+                      className={`space-y-3 rounded-xl border p-4 transition ${
+                        isActive
+                          ? 'border-sky-400 bg-sky-50/20 shadow-sm'
+                          : 'border-slate-200 bg-white'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                            Exam #{idx + 1}
+                          </span>
+                          <span className="text-[11px] font-medium text-slate-500">
+                            Auto-assigned unique ACC# under{' '}
+                            <span className="font-mono font-semibold text-slate-700">
+                              {orderSafety.mrn || 'selected MRN'}
+                            </span>
+                          </span>
+                        </div>
+                        {examItems.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeExamCard(idx);
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            Remove
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <div>
+                          <label className="mb-1 block font-semibold text-slate-700">
+                            Modality *
+                          </label>
+                          <select
+                            value={item.modality}
+                            onChange={(e) =>
+                              updateExamItem(idx, { modality: e.target.value })
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                          >
+                            <option value="CT">CT</option>
+                            <option value="MR">MR</option>
+                            <option value="US">US</option>
+                            <option value="CR">CR</option>
+                            <option value="DX">DX</option>
+                            <option value="MG">MG</option>
+                            <option value="PT">PT</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="mb-1 block font-semibold text-slate-700">
+                            CPT Code
+                          </label>
+                          <input
+                            value={item.requested_procedure_code}
+                            onChange={(e) =>
+                              updateExamItem(idx, {
+                                requested_procedure_code: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block font-semibold text-slate-700">
+                            Priority
+                          </label>
+                          <select
+                            value={item.priority}
+                            onChange={(e) =>
+                              updateExamItem(idx, { priority: e.target.value })
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                          >
+                            <option value="Routine">Routine</option>
+                            <option value="Urgent">Urgent</option>
+                            <option value="STAT">STAT</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block font-semibold text-slate-700">
+                          Procedure Description *
+                        </label>
+                        <input
+                          required
+                          value={item.requested_procedure_description}
+                          onChange={(e) =>
+                            updateExamItem(idx, {
+                              requested_procedure_description: e.target.value,
+                            })
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <div>
+                          <label className="mb-1 block font-semibold text-slate-700">
+                            Body Site
+                          </label>
+                          <input
+                            value={item.body_site}
+                            onChange={(e) =>
+                              updateExamItem(idx, { body_site: e.target.value })
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block font-semibold text-slate-700">
+                            Laterality
+                          </label>
+                          <select
+                            value={item.laterality}
+                            onChange={(e) =>
+                              updateExamItem(idx, {
+                                laterality: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                          >
+                            <option value="Midline">Midline</option>
+                            <option value="Bilateral">Bilateral</option>
+                            <option value="Left">Left</option>
+                            <option value="Right">Right</option>
+                            <option value="N/A">N/A</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="mb-1 block font-semibold text-slate-700">
+                            Contrast Planned
+                          </label>
+                          <select
+                            value={item.contrast_planned}
+                            onChange={(e) =>
+                              updateExamItem(idx, {
+                                contrast_planned: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                          >
+                            <option value="N">No (N)</option>
+                            <option value="Y">Yes — IV/Oral (Y)</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block font-semibold text-slate-700">
+                          Clinical Indication
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={item.clinical_indication}
+                          onChange={(e) =>
+                            updateExamItem(idx, {
+                              clinical_indication: e.target.value,
+                            })
+                          }
+                          placeholder="e.g. Acute dyspnea, rule out pulmonary embolism"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block font-semibold text-slate-700">
+                            Scheduled Station AE Title
+                          </label>
+                          <input
+                            value={item.scheduled_station_ae_title}
+                            onChange={(e) =>
+                              updateExamItem(idx, {
+                                scheduled_station_ae_title: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block font-semibold text-slate-700">
+                            Scheduled Date/Time
+                          </label>
+                          <input
+                            type="datetime-local"
+                            value={item.scheduled_date_time}
+                            onChange={(e) =>
+                              updateExamItem(idx, {
+                                scheduled_date_time: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
-              <div>
-                <label className="mb-1 block font-semibold text-slate-700">
-                  Clinical Indication
-                </label>
-                <textarea
-                  rows={2}
-                  value={orderForm.clinical_indication}
-                  onChange={(e) =>
-                    setOrderForm({
-                      ...orderForm,
-                      clinical_indication: e.target.value,
-                    })
-                  }
-                  placeholder="e.g. Acute dyspnea, rule out pulmonary embolism"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block font-semibold text-slate-700">
-                    Scheduled Station AE Title
-                  </label>
-                  <input
-                    value={orderForm.scheduled_station_ae_title}
-                    onChange={(e) =>
-                      setOrderForm({
-                        ...orderForm,
-                        scheduled_station_ae_title: e.target.value,
-                      })
-                    }
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block font-semibold text-slate-700">
-                    Scheduled Date/Time
-                  </label>
-                  <input
-                    type="datetime-local"
-                    value={orderForm.scheduled_date_time}
-                    onChange={(e) =>
-                      setOrderForm({
-                        ...orderForm,
-                        scheduled_date_time: e.target.value,
-                      })
-                    }
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div>
-                  <label className="mb-1 block font-semibold text-slate-700">
-                    Allergy Status
-                  </label>
-                  <input
-                    value={orderForm.allergy_status}
-                    onChange={(e) =>
-                      setOrderForm({
-                        ...orderForm,
-                        allergy_status: e.target.value,
-                      })
-                    }
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block font-semibold text-slate-700">
-                    Contrast Rx History
-                  </label>
-                  <input
-                    value={orderForm.contrast_reaction_history}
-                    onChange={(e) =>
-                      setOrderForm({
-                        ...orderForm,
-                        contrast_reaction_history: e.target.value,
-                      })
-                    }
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block font-semibold text-slate-700">
-                    Pregnancy Status
-                  </label>
-                  <select
-                    value={orderForm.pregnancy_screening_status}
-                    onChange={(e) =>
-                      setOrderForm({
-                        ...orderForm,
-                        pregnancy_screening_status: e.target.value,
-                      })
-                    }
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-                  >
-                    <option value="N/A">N/A</option>
-                    <option value="Negative">Negative</option>
-                    <option value="Pending">Pending</option>
-                    <option value="Positive">Positive</option>
-                  </select>
+              {/* Shared Patient Safety Fields */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                  Shared Patient Safety Screening (applied to all exams)
+                </p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block font-semibold text-slate-700">
+                      Allergy Status
+                    </label>
+                    <input
+                      value={orderSafety.allergy_status}
+                      onChange={(e) =>
+                        setOrderSafety({
+                          ...orderSafety,
+                          allergy_status: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-semibold text-slate-700">
+                      Contrast Rx History
+                    </label>
+                    <input
+                      value={orderSafety.contrast_reaction_history}
+                      onChange={(e) =>
+                        setOrderSafety({
+                          ...orderSafety,
+                          contrast_reaction_history: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-semibold text-slate-700">
+                      Pregnancy Status
+                    </label>
+                    <select
+                      value={orderSafety.pregnancy_screening_status}
+                      onChange={(e) =>
+                        setOrderSafety({
+                          ...orderSafety,
+                          pregnancy_screening_status: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2"
+                    >
+                      <option value="N/A">N/A</option>
+                      <option value="Negative">Negative</option>
+                      <option value="Pending">Pending</option>
+                      <option value="Positive">Positive</option>
+                    </select>
+                  </div>
                 </div>
               </div>
 
@@ -1700,7 +2005,11 @@ export default function OrdersPage() {
                   disabled={submittingOrder}
                   className="rounded-lg bg-sky-600 px-5 py-2 font-semibold text-white shadow-sm hover:bg-sky-700 disabled:opacity-50"
                 >
-                  {submittingOrder ? 'Placing Order…' : 'Place Order & Sync MWL'}
+                  {submittingOrder
+                    ? 'Placing Order(s)…'
+                    : examItems.length > 1
+                      ? `Place ${examItems.length} Orders & Sync MWL`
+                      : 'Place Order & Sync MWL'}
                 </button>
               </div>
             </form>

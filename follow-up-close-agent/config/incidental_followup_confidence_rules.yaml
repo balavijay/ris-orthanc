@@ -1,0 +1,311 @@
+# Incidental Finding Follow-up Orchestration Agent
+# Confidence Scoring Rules - POC v1.0
+# Purpose: Compute a review-confidence score for AI-extracted incidental findings.
+# IMPORTANT: This score controls workflow routing only. It is not a diagnostic probability.
+
+ruleset:
+  id: IFU-CONFIDENCE-POC-001
+  version: "1.0.0"
+  status: POC
+  score_range: [0, 100]
+  default_action: ESCALATE
+
+principles:
+  - "Never use confidence score as a diagnosis or clinical management decision."
+  - "Hard-stop conditions override the numeric score."
+  - "Missing required evidence cannot be compensated for by other high scores."
+  - "Every score must retain component scores, rule version, model version, and evidence references."
+  - "Admin may approve only when workflow gates permit approval."
+
+weights:
+  model_confidence: 0.30
+  evidence_quality: 0.20
+  image_quality: 0.15
+  metadata_completeness: 0.10
+  image_report_agreement: 0.10
+  rule_applicability: 0.10
+  identity_integrity: 0.05
+
+# All component scores are normalized to 0-100 before weighting.
+formula:
+  base_score: >-
+    (model_confidence * 0.30) +
+    (evidence_quality * 0.20) +
+    (image_quality * 0.15) +
+    (metadata_completeness * 0.10) +
+    (image_report_agreement * 0.10) +
+    (rule_applicability * 0.10) +
+    (identity_integrity * 0.05)
+  final_score: "clamp(base_score - total_penalties, 0, 100)"
+
+component_rules:
+  model_confidence:
+    source: "Normalized model output for the candidate finding"
+    mapping:
+      - when: "raw_probability >= 0.95"
+        score: 100
+      - when: "raw_probability >= 0.90 and raw_probability < 0.95"
+        score: 95
+      - when: "raw_probability >= 0.85 and raw_probability < 0.90"
+        score: 90
+      - when: "raw_probability >= 0.75 and raw_probability < 0.85"
+        score: 80
+      - when: "raw_probability >= 0.65 and raw_probability < 0.75"
+        score: 65
+      - when: "raw_probability < 0.65"
+        score: 40
+
+  evidence_quality:
+    start_score: 100
+    deductions:
+      - condition: "no_key_image"
+        points: 30
+      - condition: "no_localization"
+        points: 25
+      - condition: "measurement_expected_but_missing"
+        points: 20
+      - condition: "finding_spans_multiple_series_without_consistent_localization"
+        points: 15
+      - condition: "source_instance_unavailable"
+        points: 100
+    floor: 0
+
+  image_quality:
+    start_score: 100
+    deductions:
+      - condition: "severe_motion_or_artifact"
+        points: 50
+      - condition: "moderate_motion_or_artifact"
+        points: 25
+      - condition: "incomplete_anatomic_coverage"
+        points: 35
+      - condition: "required_series_missing"
+        points: 40
+      - condition: "unsupported_reconstruction_or_series"
+        points: 25
+    floor: 0
+
+  metadata_completeness:
+    required_fields:
+      - study_instance_uid
+      - series_instance_uid
+      - sop_instance_uid
+      - modality
+      - study_date
+      - facility_id
+    scoring:
+      all_required_present: 100
+      one_required_missing: 70
+      two_required_missing: 40
+      three_or_more_required_missing: 0
+    optional_deductions:
+      - field: accession_number
+        points: 10
+      - field: study_description
+        points: 5
+      - field: body_part_examined
+        points: 10
+
+  image_report_agreement:
+    # If no report exists, do not treat absence as disagreement.
+    mapping:
+      - condition: "report_available and finding_location_measurement_agree"
+        score: 100
+      - condition: "report_available and finding_agrees_but_measurement_diff_within_tolerance"
+        score: 90
+      - condition: "report_available and finding_agrees_but_location_uncertain"
+        score: 75
+      - condition: "report_available and report_silent_on_finding"
+        score: 60
+      - condition: "report_available and report_explicitly_conflicts_with_ai"
+        score: 20
+      - condition: "report_not_available"
+        score: 70
+    measurement_tolerance:
+      relative_percent: 20
+      absolute_mm: 2
+      rule: "agreement if either tolerance criterion is met"
+
+  rule_applicability:
+    mapping:
+      - condition: "exact_supported_finding_and_complete_required_context"
+        score: 100
+      - condition: "supported_finding_with_minor_context_gap"
+        score: 85
+      - condition: "supported_finding_but_followup_rule_requires_missing_context"
+        score: 60
+      - condition: "finding_supported_but_no_followup_rule_matches"
+        score: 40
+      - condition: "unsupported_finding_type"
+        score: 0
+
+  identity_integrity:
+    mapping:
+      - condition: "patient_and_study_identity_verified"
+        score: 100
+      - condition: "identity_provisional_no_conflict"
+        score: 70
+      - condition: "identifier_mismatch_or_patient_conflict"
+        score: 0
+
+penalties:
+  - id: MULTIPLE_AI_FINDINGS_CONFLICT
+    condition: "two_or_more_models_produce_materially_conflicting_findings"
+    points: 15
+  - id: OUT_OF_DISTRIBUTION
+    condition: "ood_flag == true"
+    points: 25
+  - id: MODEL_CALIBRATION_WARNING
+    condition: "model_monitoring_status == 'WARNING'"
+    points: 10
+  - id: PRIOR_STUDY_CONTRADICTION
+    condition: "available_prior_materially_contradicts_current_ai_summary"
+    points: 10
+  - id: REPORT_CONTRADICTION
+    condition: "report_explicitly_conflicts_with_ai"
+    points: 20
+
+hard_stops:
+  - id: PATIENT_IDENTITY_CONFLICT
+    condition: "identity_integrity == 0"
+    force_score_max: 49
+    action: ESCALATE
+    approval_enabled: false
+    reason: "Patient/study identity requires human reconciliation."
+
+  - id: SOURCE_EVIDENCE_MISSING
+    condition: "source_instance_unavailable == true"
+    force_score_max: 49
+    action: ESCALATE
+    approval_enabled: false
+    reason: "AI finding cannot be traced to source evidence."
+
+  - id: UNSUPPORTED_FINDING
+    condition: "rule_applicability == 0"
+    force_score_max: 49
+    action: ESCALATE
+    approval_enabled: false
+    reason: "Finding is outside POC intended use."
+
+  - id: CRITICAL_IMAGE_QUALITY_FAILURE
+    condition: "image_quality < 40"
+    force_score_max: 49
+    action: ESCALATE
+    approval_enabled: false
+    reason: "Image quality is inadequate for workflow approval."
+
+  - id: INVALID_MODEL_VERSION
+    condition: "model_version_status != 'ACTIVE'"
+    force_score_max: 0
+    action: PROCESSING_FAILED
+    approval_enabled: false
+    reason: "Inference was generated by an unavailable or retired model version."
+
+routing:
+  - band: HIGH
+    min_score: 90
+    max_score: 100
+    case_priority: STANDARD_REVIEW
+    action: ADMIN_REVIEW
+    approval_enabled: true
+    ui_color: GREEN
+    label: "High confidence - Admin review"
+
+  - band: MEDIUM
+    min_score: 75
+    max_score: 89.99
+    case_priority: ENHANCED_REVIEW
+    action: ADMIN_REVIEW_WITH_WARNING
+    approval_enabled: true
+    ui_color: AMBER
+    label: "Medium confidence - Review evidence carefully"
+
+  - band: LOW
+    min_score: 50
+    max_score: 74.99
+    case_priority: CLINICAL_REVIEW_RECOMMENDED
+    action: ESCALATE
+    approval_enabled: false
+    ui_color: ORANGE
+    label: "Low confidence - Clinical review required"
+
+  - band: VERY_LOW
+    min_score: 0
+    max_score: 49.99
+    case_priority: MANDATORY_ESCALATION
+    action: ESCALATE
+    approval_enabled: false
+    ui_color: RED
+    label: "Very low confidence - Approval blocked"
+
+case_creation_rules:
+  - condition: "finding_detected == false"
+    action: "DO_NOT_CREATE_CASE"
+  - condition: "finding_detected == true and duplicated_case == true"
+    action: "LINK_TO_EXISTING_CASE"
+  - condition: "finding_detected == true and duplicated_case == false"
+    action: "CREATE_CASE"
+
+admin_decision_rules:
+  approve:
+    allowed_when:
+      - "approval_enabled == true"
+      - "no_hard_stop_active"
+      - "evidence_reviewed == true"
+      - "case_row_version_matches == true"
+    required_fields:
+      - reviewer_user_id
+      - reviewed_at
+      - decision_reason
+
+  reject:
+    allowed_when:
+      - "evidence_reviewed == true"
+    required_fields:
+      - reviewer_user_id
+      - rejection_reason_code
+      - reviewed_at
+
+  escalate:
+    allowed_when:
+      - "always"
+    required_fields:
+      - reviewer_user_id
+      - escalation_reason_code
+      - target_review_role
+      - reviewed_at
+
+example:
+  inputs:
+    raw_probability: 0.92
+    model_confidence: 95
+    evidence_quality: 95
+    image_quality: 90
+    metadata_completeness: 100
+    image_report_agreement: 90
+    rule_applicability: 100
+    identity_integrity: 100
+    total_penalties: 0
+  calculation:
+    expression: "95*0.30 + 95*0.20 + 90*0.15 + 100*0.10 + 90*0.10 + 100*0.10 + 100*0.05"
+    base_score: 95.0
+    final_score: 95.0
+    confidence_band: HIGH
+    action: ADMIN_REVIEW
+    approval_enabled: true
+
+persisted_output:
+  fields:
+    - confidence_score
+    - confidence_band
+    - component_scores
+    - penalties_applied
+    - hard_stops_triggered
+    - recommended_action
+    - approval_enabled
+    - model_version_id
+    - ruleset_id
+    - ruleset_version
+    - evidence_ids
+    - calculation_timestamp
+    - correlation_id

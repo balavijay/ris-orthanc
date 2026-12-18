@@ -1,20 +1,21 @@
-# System Architecture — RIS + Dual-Tier Orthanc PACS Federation + Order & Access Agent + Acquire & Check Agent
+# System Architecture — RIS + Dual-Tier Orthanc PACS Federation + Clinical AI Agents
 
-This repository implements an end-to-end **Radiology Information System (RIS)** federated with two **pure-Python Orthanc-compatible PACS servers** (`orthanc-active` hot clinical tier + `orthanc-archive` zlib-compressed cold archive tier), a **3-Agent LangGraph Order & Access Agent** (`order-access-agent` on `:8090`), and a **3-Agent Parallel LangGraph Acquire & Check Agent** (`acquire-check-agent` on `:8091`), running natively on Windows/Linux with **zero Docker dependency** and backed by synthetic clinical data from [radiology_orders_synthetic_data_2.xlsx](radiology_orders_synthetic_data_2.xlsx).
+This repository implements an end-to-end **Radiology Information System (RIS)** federated with two **pure-Python Orthanc-compatible PACS servers** (`orthanc-active` hot clinical tier + `orthanc-archive` zlib-compressed cold archive tier), a **3-Agent LangGraph Order & Access Agent** (`order-access-agent` on `:8090`), a **3-Agent Parallel LangGraph Acquire & Check Agent** (`acquire-check-agent` on `:8091`), and a **3-Agent LangGraph Follow-Up & Close Agent (IFFA)** (`follow-up-close-agent` on `:8092`), running natively on Windows/Linux with **zero Docker dependency** and backed by synthetic clinical data from [radiology_orders_synthetic_data_2.xlsx](radiology_orders_synthetic_data_2.xlsx).
 
 ---
 
-## 1. Five-Project Structure
+## 1. Six-Project Structure
 
 | Project | Directory | Runtime & Stack | Role |
 | :--- | :--- | :--- | :--- |
-| **Project 1: RIS Portal** | [`ris/`](ris/) | Next.js 15 (App Router, TypeScript, Tailwind CSS) + SQLite (`better-sqlite3` WAL) on Node.js | Clinical worklists, 76-field order management, Scheduling & Arrival Desk (with purple AI scheduling confirmation), Modality Worklist (with purple AI Protocol Support, Acquisition QC & Dose Stewardship), HL7 v2.5 Monitor, PersistAI RadAssist reporting (with Stage 2→3 handoff pills), RBAC, audit logging, and PACS orchestration |
+| **Project 1: RIS Portal** | [`ris/`](ris/) | Next.js 15 (App Router, TypeScript, Tailwind CSS) + SQLite (`better-sqlite3` WAL) on Node.js | Clinical worklists, 76-field order management, Scheduling & Arrival Desk (with purple AI scheduling confirmation), Modality Worklist (with purple AI Protocol Support, Acquisition QC & Dose Stewardship), HL7 v2.5 Monitor, PersistAI RadAssist reporting (with Stage 2→3 and Stage 4→5/5→4 IFFA handoff pills), **Follow-Up & Close Orchestrator (`/follow-ups`)**, RBAC, audit logging, and PACS orchestration |
 | **Project 2: Orthanc Active PACS** | [`orthanc-active/`](orthanc-active/) | Pure Python (`orthanc_server.py` with `pynetdicom` + `pydicom` + `sqlite3` + `ThreadingHTTPServer`) | Hot-tier uncompressed (`StorageCompression: false`) DICOM server (`C-ECHO`/`C-STORE`/`C-FIND` MWL), REST/DICOMweb, `STABLE_STUDY` webhooks, `/login` cookie auth, Explorer UI & PersistentVision Web DICOM Viewer |
 | **Project 3: Orthanc Archive PACS** | [`orthanc-archive/`](orthanc-archive/) | Pure Python (`orthanc_server.py` with `pynetdicom` + `pydicom` + `sqlite3` + `zlib` + `ThreadingHTTPServer`) | Cold-tier compressed (`StorageCompression: true`) long-term DICOM archive, Peer federation with Active, `/login` cookie auth, Explorer UI & PersistentVision Web DICOM Viewer |
 | **Project 4: Order & Access Agent** | [`order-access-agent/`](order-access-agent/) | Python 3.12 + FastAPI + LangGraph (`StateGraph`, `interrupt()`, `SqliteSaver`) + OpenAI (`ChatOpenAI` `gpt-5`) | Stage 1 3-agent orchestration (`referral_completeness` -> `scheduling_capacity` -> `patient_preparation` -> `human_approval`) on `:8090` with structured OpenAI reasoning, floor-aware capacity optimization, IFFA intake, and graceful `rules_fallback` |
 | **Project 5: Acquire & Check Agent** | [`acquire-check-agent/`](acquire-check-agent/) | Python 3.12 + FastAPI + LangGraph (`StateGraph`, parallel fan-out, `interrupt()`, `SqliteSaver`) + OpenAI (`ChatOpenAI` `gpt-5`) | Stage 2 3-agent parallel orchestration (`protocol_support` -> `[acquisition_qc, dose_stewardship]` -> `human_signoff`) on `:8091` with protocol/DRL library, OpenAI structured reasoning, deterministic safety/dose guardrails, Stage 2→3/2→6 handoffs, and graceful `rules_fallback` |
+| **Project 6: Follow-Up & Close Agent** | [`follow-up-close-agent/`](follow-up-close-agent/) | Python 3.12 + FastAPI + LangGraph (`StateGraph`, `interrupt()`, `SqliteSaver`) + PyYAML (`IFU-CONFIDENCE-POC-001`) + OpenAI (`ChatOpenAI` `gpt-5`) | Stage 5 IFFA orchestration (`recommendation_extraction` -> `confidence_scoring` -> `human_review [interrupt()]` -> `followup_coordinator` + Overdue Escalation Agent 2C) on `:8092` with deterministic YAML confidence scoring, 5 hard-stops, 4 routing bands, Stage 4→5/5→1/5→4/5→6 handoffs, and graceful `rules_fallback` |
 
-Root orchestration scripts [`start-all.ps1`](start-all.ps1) and [`stop-all.ps1`](stop-all.ps1) manage all 5 local processes together while each project remains independently runnable in its own terminal.
+Root orchestration scripts [`start-all.ps1`](start-all.ps1) and [`stop-all.ps1`](stop-all.ps1) manage all 6 local processes together while each project remains independently runnable in its own terminal.
 
 ---
 
@@ -38,6 +39,12 @@ flowchart TD
         AcquireAgentDB["LangGraph SqliteSaver (acquire-check-agent/data/checkpoints.db)"]
         AcquireAgent --> AcquireAgentDB
 
+        FollowUpAgent["Follow-Up & Close Agent (FastAPI + LangGraph :8092)"]
+        FollowUpAgentDB["LangGraph SqliteSaver (follow-up-close-agent/data/checkpoints.db)"]
+        FollowUpYAML["YAML Ruleset (IFU-CONFIDENCE-POC-001 v1.0.0)"]
+        FollowUpAgent --> FollowUpAgentDB
+        FollowUpAgent --> FollowUpYAML
+
         Active["Orthanc Active Server (HTTP :8042 / DICOM :4242 / AET: ORTHANC_ACTIVE)"]
         ActiveDB["Active SQLite + Uncompressed DCM (orthanc-active/orthanc-storage)"]
         MWLDir["Active MWL Folder (.wl files in orthanc-active/worklists)"]
@@ -53,8 +60,9 @@ flowchart TD
     Browser -->|"Cookie (orthanc_session via /login) / Explorer & PersistentVision (:8042)"| Active
     Browser -->|"Cookie (orthanc_session via /login) / Explorer & PersistentVision (:8043)"| Archive
 
-    RIS -->|"REST JSON (propose / propose-batch / decision) -> :8090"| Agent
+    RIS -->|"REST JSON (propose / propose-batch / decision / intake/iffa) -> :8090"| Agent
     RIS -->|"REST JSON (protocol/recommend / acquire/evaluate / decision) -> :8091"| AcquireAgent
+    RIS -->|"REST JSON (extract / score / decision / overdue/evaluate) -> :8092"| FollowUpAgent
     RIS -->|"REST + Basic Auth (ris_service) -> :8042"| Active
     RIS -->|"REST + Basic Auth (ris_service) -> :8043"| Archive
     Active -->|"POST /api/pacs/webhook & GET /api/ai/study-insight/{studyUid}"| RIS
@@ -71,6 +79,7 @@ flowchart TD
 | **RIS Portal** | Next.js (`ris/`) | `3006` | N/A | N/A | SQLite WAL (`ris/data/ris.db`) |
 | **Order & Access Agent** | Uvicorn (`order-access-agent/app/main.py`) | `8090` | N/A | N/A | LangGraph `SqliteSaver` (`order-access-agent/data/checkpoints.db`) |
 | **Acquire & Check Agent** | Uvicorn (`acquire-check-agent/app/main.py`) | `8091` | N/A | N/A | LangGraph `SqliteSaver` (`acquire-check-agent/data/checkpoints.db`) |
+| **Follow-Up & Close Agent** | Uvicorn (`follow-up-close-agent/app/main.py`) | `8092` | N/A | N/A | LangGraph `SqliteSaver` (`follow-up-close-agent/data/checkpoints.db`) + YAML (`IFU-CONFIDENCE-POC-001`) |
 | **Orthanc Active** | `orthanc-active/scripts/orthanc_server.py` | `8042` | `4242` | `ORTHANC_ACTIVE` | `StorageCompression: false` (raw `.dcm`) |
 | **Orthanc Archive** | `orthanc-archive/scripts/orthanc_server.py` | `8043` | `4243` | `ORTHANC_ARCHIVE` | `StorageCompression: true` (`.dcm.zlib` level 6) |
 
@@ -89,6 +98,9 @@ erDiagram
     radiology_orders ||--o| ai_drafts : "assisted by"
     radiology_orders ||--o{ ai_schedule_proposals : "scheduled via"
     radiology_orders ||--o| acquire_check_records : "checked via"
+    radiology_orders ||--o{ follow_up_cases : "triggers / fulfills"
+    radiology_reports ||--o| follow_up_cases : "extracted into"
+    patients ||--o{ follow_up_cases : "tracked for"
 
     users {
         INTEGER id PK
@@ -271,6 +283,87 @@ erDiagram
         TEXT created_at
         TEXT updated_at
     }
+
+    follow_up_cases {
+        TEXT case_id PK
+        TEXT thread_id UK
+        INTEGER row_version
+        TEXT record_id FK
+        TEXT report_id
+        TEXT accession_number
+        TEXT mrn FK
+        TEXT study_instance_uid
+        TEXT evidence_sentence
+        INTEGER evidence_start
+        INTEGER evidence_end
+        TEXT finding
+        TEXT location
+        REAL size_value
+        TEXT size_unit
+        TEXT next_exam
+        TEXT next_exam_modality
+        INTEGER interval_value
+        TEXT interval_unit
+        TEXT recommended_action_text
+        TEXT guideline
+        INTEGER urgent_flag
+        INTEGER needs_human_review
+        TEXT human_review_reasons_json
+        TEXT comparison_status
+        TEXT prior_accession
+        TEXT prior_size
+        REAL confidence_score
+        TEXT confidence_band
+        TEXT component_scores_json
+        TEXT penalties_applied_json
+        TEXT hard_stops_triggered_json
+        TEXT recommended_workflow_action
+        INTEGER approval_enabled
+        TEXT model_version_id
+        TEXT ruleset_id
+        TEXT ruleset_version
+        TEXT evidence_ids_json
+        TEXT calculation_timestamp
+        TEXT correlation_id
+        TEXT case_priority
+        TEXT ui_color
+        TEXT suggested_outcome
+        TEXT final_outcome
+        TEXT decision_action
+        INTEGER evidence_reviewed
+        TEXT evidence_reviewed_by
+        TEXT evidence_reviewed_at
+        TEXT decided_by
+        TEXT decided_role
+        TEXT decided_at
+        TEXT decision_reason
+        TEXT outcome_change_reason
+        TEXT rejection_reason_code
+        TEXT escalation_reason_code
+        TEXT target_review_role
+        TEXT follow_up_order_id
+        TEXT follow_up_accession_number
+        TEXT follow_up_schedule_thread_id
+        INTEGER addendum_requested
+        TEXT addendum_request_note
+        INTEGER reminders_sent
+        TEXT contact_preference
+        TEXT status
+        TEXT owner_role
+        TEXT owner_name
+        TEXT referring_provider
+        TEXT due_date
+        INTEGER overdue
+        INTEGER days_overdue
+        INTEGER escalation_level
+        TEXT escalation_history_json
+        TEXT closure_reason
+        TEXT closed_at
+        INTEGER review_duration_ms
+        TEXT payload_json
+        TEXT created_at
+        TEXT updated_at
+    }
 ```
 
 ### Schema Summary & Indexes
@@ -283,11 +376,12 @@ erDiagram
 6. **`audit_logs`**: Tracks order creation, MWL sync, exam execution, AI provisional drafts, AI schedule proposals/confirmations/rejections (`AI_SCHEDULE_PROPOSED`, `AI_SCHEDULE_CONFIRMED`, `AI_SCHEDULE_REJECTED`), AI Acquire & Check events (`AI_PROTOCOL_RECOMMENDED`, `AI_ACQUIRE_QC_EVALUATED`, `AI_DOSE_ALERT`, `AI_QC_SIGNED_OFF`, `AI_REPEAT_REQUESTED`, `AI_PROTOCOL_APPROVED`, `AI_ACQUIRE_ESCALATED`), report signing/distribution/acknowledgement, `ORTHANC_WEBHOOK_STABLE_STUDY`, and `PACS_VERIFIED_MOVE`.
 7. **`ai_drafts`**: Persists `PersistAI RadAssist` (or external AI endpoint) provisional drafts per `record_id` (`overall_confidence`, `severity`, `severity_reason`, `critical_flag`, `findings_json`, `impression`, `summary`, `recommendation`, `used_in_report`) and serves live AI insights to PersistentVision by `study_instance_uid`.
 8. **`hl7_messages`** (12 seeded rows; 10 `AA – Accepted`, 2 `AE – Error`): Stores generated HL7 v2.5 messages (`ADT^A04`, `ORM^O01`, `SIU^S12`, `ORU^R01`), ACK statuses, and raw `MSH`/`PID`/`ORC`/`OBR`/`SCH`/`OBX` segments for `/hl7` monitoring and resend.
-9. **`app_settings`** (4 seeded keys): Runtime integration settings (`pacs_url_template`, `ai_endpoint_url`, `order_access_agent_url`, `acquire_check_agent_url`) managed in `/admin`.
+9. **`app_settings`** (5 seeded keys): Runtime integration settings (`pacs_url_template`, `ai_endpoint_url`, `order_access_agent_url`, `acquire_check_agent_url`, `follow_up_close_agent_url`) managed in `/admin`.
 10. **`ai_schedule_proposals`**: Persists Project 4 LangGraph scheduling proposals (`PENDING_CONFIRMATION`, `CONFIRMED`, `REJECTED`), keyed by `thread_id` and `record_id`, storing proposed slot, floor, completeness/readiness summaries, confidence score, rationale, full JSON payload, and coordinator review metadata.
 11. **`acquire_check_records`**: Persists Project 5 LangGraph Acquire & Check records (`PROTOCOL_ONLY`, `PENDING_SIGNOFF`, `SIGNED_OFF`, `REPEAT_REQUESTED`, `ESCALATED`), keyed uniquely by `record_id` with `thread_id`, recommended protocol metadata, radiologist approval gating (`radiologist_approval_required`, `protocol_approval_status`), `qc_result`, `repeat_requested`, `dose_alert`, `dlp_mgycm`, `drl_dlp_mgycm`, `percent_of_drl`, full `payload_json`, and sign-off tracking (`signed_off_by`, `signed_off_at`).
+12. **`follow_up_cases`**: Persists Project 6 IFFA Follow-Up & Close cases (`open`, `scheduled`, `awaiting_radiology`, `escalated`, `completed`, `closed`) keyed by `case_id` (`PK`) and `thread_id` (`UNIQUE`), with optimistic concurrency (`row_version`), 6-field extracted recommendation, evidence span, comparison metadata, all 13 `IFU-CONFIDENCE-POC-001` `persisted_output` scoring fields (`confidence_score`, `confidence_band`, `component_scores_json`, `penalties_applied_json`, `hard_stops_triggered_json`, `recommended_workflow_action`, `approval_enabled`, `model_version_id`, `ruleset_id`, `ruleset_version`, `evidence_ids_json`, `calculation_timestamp`, `correlation_id`), human evidence check + decision audit, Stage 5→1 follow-up order link (`follow_up_order_id`, `follow_up_accession_number`, `follow_up_schedule_thread_id`), Stage 5→4 addendum flag (`addendum_requested`), reminders, and Agent 2C overdue escalation state.
 
-**Indexes:** `idx_orders_mrn`, `idx_orders_accession`, `idx_orders_modality`, `idx_orders_status`, `idx_orders_scheduled`, `idx_orders_pacs_tier`, `idx_encounters_mrn`, `idx_reports_record`, `idx_reports_accession`, `idx_ai_drafts_record`, `idx_ai_drafts_study_uid`, `idx_hl7_msg_type`, `idx_hl7_ack_status`, `idx_ai_sched_record_status`, `idx_ai_sched_date_status`, `idx_acquire_check_status`, `idx_acquire_check_qc`.
+**Indexes:** `idx_orders_mrn`, `idx_orders_accession`, `idx_orders_modality`, `idx_orders_status`, `idx_orders_scheduled`, `idx_orders_pacs_tier`, `idx_encounters_mrn`, `idx_reports_record`, `idx_reports_accession`, `idx_ai_drafts_record`, `idx_ai_drafts_study_uid`, `idx_hl7_msg_type`, `idx_hl7_ack_status`, `idx_ai_sched_record_status`, `idx_ai_sched_date_status`, `idx_acquire_check_status`, `idx_acquire_check_qc`, `idx_followup_mrn`, `idx_followup_record`, `idx_followup_report`, `idx_followup_status`, `idx_followup_band`, `idx_followup_overdue`, `idx_followup_order_link`.
 
 ---
 
@@ -337,7 +431,7 @@ flowchart TD
 - **Scheduling & Arrival Desk ([`ris/src/app/(portal)/schedule/page.tsx`](ris/src/app/(portal)/schedule/page.tsx)):** Date navigation with active-date quick jumps, Unscheduled Orders Queue (`POST /api/schedule` with 30-minute `07:00`–`21:30` slots, `409` room/time conflict detection, MWL `.wl` push, and `SIU^S12` HL7 emission), Daily Arrival Desk (`PATCH /api/schedule` `{ action: 'ARRIVE' }` emitting `ORM^O01`), and a color-coded 30-minute Room Schedule Grid.
 - **HL7 v2.5 Interface Monitor ([`ris/src/app/(portal)/hl7/page.tsx`](ris/src/app/(portal)/hl7/page.tsx)):** Tracks `ADT^A04` (patient registration), `ORM^O01` (orders/arrivals/cancellations), `SIU^S12` (scheduling), and `ORU^R01` (report distribution) messages with KPI counts, raw segment inspection, and one-click resend (`POST /api/hl7/[id]/resend`) transitioning `AE – Error` to `AA – Accepted`.
 - **PersistAI RadAssist & Report Distribution ([`ris/src/app/(portal)/reports/page.tsx`](ris/src/app/(portal)/reports/page.tsx)):** Three-pane reporting workstation with **PersistAI RadAssist** (rules-based clinical NLP in [`ris/src/lib/ai-agent.ts`](ris/src/lib/ai-agent.ts) or external `ai_endpoint_url`), **Sign & Next**, **Prior Exams** quick-links, Printable Formatted Report modal, **Critical Acknowledgement** (`POST /api/reports/[reportId]/acknowledge`), and **Distribute Report** (`POST /api/reports/[reportId]/distribute` emitting `ORU^R01`).
-- **Admin Integrations ([`ris/src/app/(portal)/admin/page.tsx`](ris/src/app/(portal)/admin/page.tsx)):** Configures `pacs_url_template` (`{mrn}`, `{acc}`, `{studyUid}`), `ai_endpoint_url`, `order_access_agent_url` (`http://127.0.0.1:8090`), and `acquire_check_agent_url` (`http://127.0.0.1:8091`) via `GET/PUT /api/settings`.
+- **Admin Integrations ([`ris/src/app/(portal)/admin/page.tsx`](ris/src/app/(portal)/admin/page.tsx)):** Configures `pacs_url_template` (`{mrn}`, `{acc}`, `{studyUid}`), `ai_endpoint_url`, `order_access_agent_url` (`http://127.0.0.1:8090`), `acquire_check_agent_url` (`http://127.0.0.1:8091`), and `follow_up_close_agent_url` (`http://127.0.0.1:8092`) via `GET/PUT /api/settings`.
 
 ---
 
@@ -428,6 +522,53 @@ flowchart LR
 
 ---
 
+## 4e. Project 6 — Follow-Up & Close Agent (`follow-up-close-agent/` on `:8092`) & Stage 5 IFFA Workflow
+
+Project 6 is a standalone Python 3.12 + FastAPI + LangGraph microservice ([`follow-up-close-agent/app/main.py`](follow-up-close-agent/app/main.py)) running on `http://127.0.0.1:8092` with CORS enabled for `localhost:3006` / `127.0.0.1:3006`. It delivers the **Incidental Finding Follow-up Orchestration Agent (IFFA)** for Value Chain Stage 5.
+
+### 3-Agent Fleet + YAML `IFU-CONFIDENCE-POC-001` Scoring Topology
+
+Defined in [`follow-up-close-agent/app/graph.py`](follow-up-close-agent/app/graph.py) (`FollowUpCloseWorkflowService`), every follow-up extraction executes a stateful graph persisted in `follow-up-close-agent/data/checkpoints.db` via `langgraph.checkpoint.sqlite.SqliteSaver`, paired with the Agent 2C Overdue Escalation batch evaluator ([`follow-up-close-agent/app/overdue.py`](follow-up-close-agent/app/overdue.py)):
+
+```mermaid
+flowchart LR
+    Start([START]) --> RE["1. Agent 2A: recommendation_extraction<br/>(6-field finding, evidence span,<br/>Fleischner/ACR/BI-RADS/Lung-RADS,<br/>negation & duplicate detection)"]
+    RE -->|"DO_NOT_CREATE_CASE"| EndNoCase([END: No Case])
+    RE -->|"CREATE_CASE / LINK_TO_EXISTING_CASE"| CS["2. confidence_scoring<br/>(Deterministic YAML IFU-CONFIDENCE-POC-001<br/>7 weighted components, 5 penalties,<br/>5 hard-stops, 4 routing bands)"]
+    CS --> HR["3. human_review<br/>(langgraph.types.interrupt()<br/>awaiting approve / reject /<br/>escalate / clinical_resolve)"]
+    HR -->|"Command(resume=...)"| FC["4. Agent 2B: followup_coordinator<br/>(Stage 5->1 order prefill, Stage 5->4<br/>addendum/escalate, closure & reminders)"]
+    FC --> End([END])
+    OC["Agent 2C: Overdue Escalation<br/>(POST /api/v1/overdue/evaluate)"] -.->|"3-day grace, +7/+14d (+1/+2d urgent)<br/>3-tier escalation chain"| FC
+```
+
+- **Agent 2A — Recommendation Extraction ([`follow-up-close-agent/app/guidelines.py`](follow-up-close-agent/app/guidelines.py)):** Extracts the 6 structured fields (`finding`, `location`, `size {value, unit}`, `next_exam`, `interval {value, unit}`, `action`), source `evidence_span` (`start`, `end`, `text`), guideline match (`Fleischner 2017`, `Lung-RADS`, `BI-RADS`, ACR incidental findings for adrenal/renal/pancreatic/thyroid/liver/vascular), comparison metadata (`status`, `prior_accession`, `prior_size`), and `urgent_flag`. Enforces safety rules for negation (`DO_NOT_CREATE_CASE`), duplicate active cases (`LINK_TO_EXISTING_CASE`), missing interval, or conflicting report sections (`needs_human_review = true`), and derives the 7 confidence signals from `{report, order, patient, ai_draft, acquire_check, pacs_metadata, prior_studies}` plus optional `signal_overrides`.
+- **Deterministic YAML Scoring Engine (`IFU-CONFIDENCE-POC-001` v1.0.0 — [`follow-up-close-agent/app/confidence_rules.py`](follow-up-close-agent/app/confidence_rules.py)):** Dynamically loads [`resources/incidental_followup_confidence_rules.yaml`](resources/incidental_followup_confidence_rules.yaml) (falling back to [`follow-up-close-agent/config/incidental_followup_confidence_rules.yaml`](follow-up-close-agent/config/incidental_followup_confidence_rules.yaml)). *Workflow routing score only — not a diagnostic probability.*
+  - **7 Weighted Components:** `model_confidence` (`30%`), `evidence_quality` (`20%`), `image_quality` (`15%`), `metadata_completeness` (`10%` — 6 required UIDs/fields + 3 optional deductions), `image_report_agreement` (`10%` — with `20%` relative OR `2 mm` absolute measurement tolerance), `rule_applicability` (`10%`), and `identity_integrity` (`5%`).
+  - **5 Penalties (`final_score = clamp(base_score - total_penalties, 0, 100)`):** `MULTIPLE_AI_FINDINGS_CONFLICT` (`-15`), `OUT_OF_DISTRIBUTION` (`-25`), `MODEL_CALIBRATION_WARNING` (`-10`), `PRIOR_STUDY_CONTRADICTION` (`-10`), and `REPORT_CONTRADICTION` (`-20`).
+  - **5 Hard-Stops (override numeric score & block approval):** `PATIENT_IDENTITY_CONFLICT`, `SOURCE_EVIDENCE_MISSING`, `UNSUPPORTED_FINDING`, and `CRITICAL_IMAGE_QUALITY_FAILURE` (`force_score_max: 49`, `ESCALATE`, `approval_enabled: false`), plus `INVALID_MODEL_VERSION` (`force_score_max: 0`, `PROCESSING_FAILED`, `approval_enabled: false`).
+  - **4 Routing Bands:** `HIGH` (`90–100`, `GREEN`, `STANDARD_REVIEW`, `ADMIN_REVIEW`, `approval_enabled: true`), `MEDIUM` (`75–89.99`, `AMBER`, `ENHANCED_REVIEW`, `ADMIN_REVIEW_WITH_WARNING`, `approval_enabled: true`), `LOW` (`50–74.99`, `ORANGE`, `CLINICAL_REVIEW_RECOMMENDED`, `ESCALATE`, `approval_enabled: false`), and `VERY_LOW` (`0–49.99`, `RED`, `MANDATORY_ESCALATION`, `ESCALATE`, `approval_enabled: false`).
+  - **13 `persisted_output` Fields:** `confidence_score`, `confidence_band`, `component_scores`, `penalties_applied`, `hard_stops_triggered`, `recommended_action`, `approval_enabled`, `model_version_id`, `ruleset_id`, `ruleset_version`, `evidence_ids`, `calculation_timestamp`, `correlation_id`.
+- **OpenAI Structured Reasoning (`gpt-5`) + Deterministic Guardrails ([`follow-up-close-agent/app/llm.py`](follow-up-close-agent/app/llm.py)):** Optionally enriches extraction fields and coordinator summaries via `ChatOpenAI.with_structured_output(...)` (with `rules_fallback` when `OPENAI_API_KEY` is absent or on error). The LLM **never** alters numeric confidence scores, bands, hard-stops, `approval_enabled`, or deterministic escalation/review flags.
+- **Decision Gates (`validate_decision_gate()`):** Enforces optimistic concurrency (`expected_row_version` mismatch -> HTTP `409`), `evidence_reviewed == true` (`422`), `approve` gate (`approval_enabled == true && hard_stops.length == 0`, else `403`, plus `decision_reason`), `reject` (`evidence_reviewed` + `rejection_reason_code`), `escalate` (always allowed, requires `escalation_reason_code` + `target_review_role`), and `clinical_resolve` (restricted to `RADIOLOGIST` / `DOCTOR`, else `403`, requiring `evidence_reviewed` and reconciliation note).
+- **Agent 2C — Overdue Escalation ([`follow-up-close-agent/app/overdue.py`](follow-up-close-agent/app/overdue.py)):** Evaluates open/scheduled/escalated cases against `due_date` using a `3`-day standard grace period (none for `urgent_flag`) and reminder milestones (`due_date`, `+7d`, `+14d`; urgent: `urgent_due_date`, `urgent_+1d`, `urgent_+2d`), escalating across the 3-tier chain (`Tier 1: Coordinator` [`SCHEDULING_COORDINATOR`] -> `Tier 2: Referring Provider` [`DOCTOR`] -> `Tier 3: Department Lead / Quality Team` [`ADMIN`]). Valid patient-status closure reasons are `Deceased`, `Moved`, `Declined`, and `Care transferred`.
+- **FastAPI Endpoints (`:8092`):**
+  - `GET /health`: Reports service status, `llm_mode`, `llm_model`, `openai_configured`, `checkpointer: "sqlite"`, `ruleset_id` (`IFU-CONFIDENCE-POC-001`), `ruleset_version` (`1.0.0`), and `pending_cases`.
+  - `GET /api/v1/rules`: Returns the active YAML `IFU-CONFIDENCE-POC-001` configuration.
+  - `POST /api/v1/follow-ups/extract`: Runs the LangGraph workflow (`recommendation_extraction -> confidence_scoring -> human_review [interrupt()]`).
+  - `POST /api/v1/follow-ups/score`: Computes/re-computes deterministic confidence scoring with optional `signal_overrides` or `component_overrides`.
+  - `POST /api/v1/follow-ups/{thread_id}/decision`: Resumes the checkpointed thread via `Command(resume=...)` and executes Agent 2B (`followup_coordinator`).
+  - `POST /api/v1/overdue/evaluate`: Runs Agent 2C overdue & escalation evaluation across a batch of cases.
+
+### Stage Hand-offs & RIS `/follow-ups` Portal Workflow
+
+1. **Stage 4 → Stage 5 (Report Sign-Off Extraction):** Signing a report as `Final` in [`ris/src/app/(portal)/reports/page.tsx`](ris/src/app/(portal)/reports/page.tsx) (`PATCH /api/reports/[reportId]`) non-blockingly calls `extractAndStoreFollowUp()`, persisting any actionable finding to `follow_up_cases` (gracefully skipped if `:8092` is offline). Clinicians can also trigger **Extract Follow-Up (IFFA)** (`POST /api/follow-ups/extract`) from `/reports`, where existing cases display an **IFFA Follow-Up** score/band badge.
+2. **Stage 3 → Stage 5 (Priors & Acquisition Context):** `buildExtractionContext()` pulls prior studies for the MRN, `ai_drafts`, `acquire_check_records`, and best-effort Orthanc metadata to inform comparison status and confidence signals.
+3. **Stage 5 → Stage 1 (Plan Next Visit & Auto-Completion):** Approving a decision with `Plan next visit` runs `executePlanNextVisitHandoff()`, creating a follow-up `radiology_orders` row (`REC-IFFA-...`, `ACC-IFFA-...`, `order_status='Ordered'`), calling Project 4 `POST /api/v1/intake/iffa` to persist a purple proposal in `ai_schedule_proposals` on `/schedule`, and setting `follow_up_cases.status = 'scheduled'`. When the linked follow-up order's report is later signed `Final`, `completeLinkedFollowUpIfApplicable()` automatically transitions the follow-up case to `completed`.
+4. **Stage 5 → Stage 4 (Addendum & Escalation):** `Return to radiology` (`reject`) sets `addendum_requested = 1` and `status = 'awaiting_radiology'`, displaying a prominent **Addendum Requested (Stage 5 → 4)** banner in `/reports`. `Escalate` routes the case to `RADIOLOGIST` / `DOCTOR` (`status = 'escalated'`) for `clinical_resolve`.
+5. **Stage 5 → Stage 6 (Sentinel KPIs & `/follow-ups` Orchestrator):** [`ris/src/app/(portal)/follow-ups/page.tsx`](ris/src/app/(portal)/follow-ups/page.tsx) exposes a 5-card Stage 5→6 Sentinel KPI strip (Open/Pending Review, Confidence Band breakdown, Hard-Stops & Blocked Approvals, Overdue & Escalated, On-Time & Override Rate %), filterable worklist, source-evidence sign-off (`POST /api/follow-ups/[caseId]/evidence`), live signal simulation/re-scoring (`POST /api/follow-ups/[caseId]/rescore`), decision gates (`POST /api/follow-ups/[caseId]/decision`), patient reminders (`POST /api/follow-ups/[caseId]/remind`), patient-status closure (`POST /api/follow-ups/[caseId]/close`), **Run Overdue Sweep** (`POST /api/follow-ups/overdue-sweep`), and **Load Demo Cases** (`POST /api/follow-ups/demo-seed`).
+
+---
+
 ## 5. Verified Move Sequence (Active ↔ Archive)
 
 Verified Move is implemented in [`verifiedMoveStudy()`](ris/src/lib/pacs-client.ts#L449) and exposed via [`POST /api/pacs/transfer`](ris/src/app/api/pacs/transfer/route.ts) (`ADMIN` and `RADIOLOGIST` only). Both directions (`ACTIVE -> ARCHIVE` and `ARCHIVE -> ACTIVE`) use the same zero-data-loss verification pipeline:
@@ -483,7 +624,7 @@ All three systems (`ris/scripts/seed-from-xlsx.ts`, `orthanc-active/scripts/seed
 
 ## 7. Security & RBAC Matrix
 
-| Capability | `ADMIN` (`admin`) | `SCHEDULING_COORDINATOR` (`coordinator`) | `RADIOLOGIST` (`radiologist`) | `DOCTOR` (`doctor`) | `TECHNOLOGIST` (`technologist`) | `ris_service` |
+| Capability | `ADMIN` (`admin`) | `SCHEDULING_COORDINATOR` (`sofia`) | `RADIOLOGIST` (`elena`) | `DOCTOR` (`daniel`) | `TECHNOLOGIST` (`ravi`) | `ris_service` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Sign in to RIS Portal (`/login`) | Yes | Yes | Yes | Yes | Yes | No |
 | Sign in to Active & Archive `/login` UI or REST (`:8042` / `:8043`) | Yes | No | Yes | Yes | Yes | Yes |
@@ -497,5 +638,8 @@ All three systems (`ris/scripts/seed-from-xlsx.ts`, `orthanc-active/scripts/seed
 | **Approve Deviated Protocol (`approve_protocol` when `radiologist_approval_required=1`)** | **Yes** | **No (`403`)** | **Yes** | **No (`403`)** | **No (`403`)** | No |
 | Generate PersistAI Drafts & Sign Reports (`/reports`) | Yes | No | Yes | No | No | No |
 | Acknowledge Critical Results & Distribute Reports | Yes | No | Yes | Yes | No | No |
+| Access `/follow-ups` Orchestrator, Extract Follow-Ups, Review Evidence, Re-score, Overdue Sweep, Remind & Close (`/api/follow-ups/*`) | Yes | Yes | Yes | Yes | No (`403`) | No |
+| Approve / Reject / Escalate Follow-Up Decisions (`POST /api/follow-ups/[caseId]/decision`; `approve` blocked `403` on `LOW`/`VERY_LOW`/hard-stop) | Yes | Yes | Yes | Yes | No (`403`) | No |
+| **Clinical Resolution of Escalated / Hard-Stopped Follow-Up Cases (`clinical_resolve`)** | **No (`403`)** | **No (`403`)** | **Yes** | **Yes** | **No (`403`)** | No |
 | **Trigger Verified Move (`POST /api/pacs/transfer`)** | **Yes** | **No (`403`)** | **Yes** | **No (`403`)** | **No (`403`)** | Peer API |
 | Manage RIS Users & Integrations (`/admin`, `/api/users`, `PUT /api/settings`) | Yes | No | No | No | No | No |

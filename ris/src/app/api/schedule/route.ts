@@ -99,7 +99,7 @@ export async function GET(req: NextRequest) {
     modality: string;
   }>;
 
-  const availableDates = db
+  const orderDates = db
     .prepare(
       `SELECT substr(scheduled_date_time, 1, 10) AS date, COUNT(*) AS count
        FROM radiology_orders
@@ -110,6 +110,32 @@ export async function GET(req: NextRequest) {
        ORDER BY date ASC`
     )
     .all() as Array<{ date: string; count: number }>;
+
+  const pendingProposalDates = db
+    .prepare(
+      `SELECT proposed_date AS date, COUNT(*) AS count
+       FROM ai_schedule_proposals
+       WHERE status = 'PENDING_CONFIRMATION'
+         AND proposed_date IS NOT NULL
+         AND TRIM(proposed_date) != ''
+       GROUP BY proposed_date`
+    )
+    .all() as Array<{ date: string; count: number }>;
+
+  const availableDateMap = new Map<string, number>();
+  for (const row of orderDates) {
+    if (row.date) {
+      availableDateMap.set(row.date, (availableDateMap.get(row.date) ?? 0) + row.count);
+    }
+  }
+  for (const row of pendingProposalDates) {
+    if (row.date) {
+      availableDateMap.set(row.date, (availableDateMap.get(row.date) ?? 0) + row.count);
+    }
+  }
+  const availableDates = Array.from(availableDateMap.entries())
+    .map(([d, count]) => ({ date: d, count }))
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   const dayOrders = rawDayOrders.map(hydrateOrderRow);
   const rooms = collectRooms(

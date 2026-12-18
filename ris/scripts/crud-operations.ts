@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
 import path from 'node:path';
 import { nowIso } from '../src/lib/date-utils';
@@ -151,16 +152,42 @@ export interface CreateOrderInput {
   actor_username?: string | null;
 }
 
+function generateUniqueOrderSuffix(
+  db: Database.Database,
+  dateCompact: string
+): string {
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const rand = crypto.randomInt(100000, 999999);
+    const tsTail = Date.now().toString().slice(-4);
+    const candidate = `${tsTail}${rand}`;
+    const recCandidate = `REC-2026-${candidate}`;
+    const accCandidate = `ACC-${dateCompact}-${candidate}`;
+    const clash = db
+      .prepare(
+        'SELECT 1 FROM radiology_orders WHERE record_id = ? OR accession_number = ? LIMIT 1'
+      )
+      .get(recCandidate, accCandidate);
+    if (!clash) {
+      return candidate;
+    }
+  }
+  return `${Date.now().toString().slice(-4)}${crypto
+    .randomUUID()
+    .replace(/-/g, '')
+    .slice(0, 8)
+    .toUpperCase()}`;
+}
+
 export function createRadiologyOrder(
   input: CreateOrderInput,
   db: Database.Database = getDb()
 ): RadiologyOrder {
   const ts = nowIso();
-  const suffix = Date.now().toString().slice(-6);
+  const dateCompact = ts.slice(0, 10).replace(/-/g, '');
+  const suffix = generateUniqueOrderSuffix(db, dateCompact);
   const recordId = input.record_id || `REC-2026-${suffix}`;
   const accessionNumber =
-    input.accession_number ||
-    `ACC-${ts.slice(0, 10).replace(/-/g, '')}-${suffix}`;
+    input.accession_number || `ACC-${dateCompact}-${suffix}`;
 
   let encounterId = input.encounter_id;
   if (!encounterId) {
@@ -196,7 +223,7 @@ export function createRadiologyOrder(
 
   const studyUid =
     input.study_instance_uid ||
-    `1.2.840.113619.2.55.3.604688119.868.${Math.floor(Date.now() / 1000)}.${Math.floor(Math.random() * 900 + 100)}`;
+    `1.2.840.113619.2.55.3.604688119.868.${Math.floor(Date.now() / 1000)}.${crypto.randomInt(100000, 999999)}`;
 
   const spsId = input.scheduled_procedure_step_id || `SPS-${suffix}`;
   const orderStatus = input.order_status || 'Scheduled';
@@ -260,7 +287,12 @@ export function createRadiologyOrder(
     ordering_provider_name: input.ordering_provider_name ?? 'Dr. Aris Thorne',
     referring_provider_id: input.referring_provider_id ?? input.ordering_provider_id ?? 'PRV-4410',
     referring_provider_name: input.referring_provider_name ?? input.ordering_provider_name ?? 'Dr. Aris Thorne',
-    scheduled_date_time: input.scheduled_date_time ?? ts,
+    scheduled_date_time:
+      input.scheduled_date_time !== undefined
+        ? input.scheduled_date_time
+        : orderStatus === 'Ordered'
+          ? null
+          : ts,
     scheduled_location: input.scheduled_location ?? `${input.modality} Suite 1`,
     scheduled_station_ae_title:
       input.scheduled_station_ae_title ?? `DAL_${input.modality}_01`,

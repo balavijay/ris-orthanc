@@ -224,6 +224,89 @@ CREATE TABLE IF NOT EXISTS acquire_check_records (
   FOREIGN KEY (record_id) REFERENCES radiology_orders(record_id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS follow_up_cases (
+  case_id TEXT PRIMARY KEY,
+  thread_id TEXT UNIQUE NOT NULL,
+  row_version INTEGER NOT NULL DEFAULT 1,
+  record_id TEXT NOT NULL,
+  report_id TEXT,
+  accession_number TEXT NOT NULL,
+  mrn TEXT NOT NULL,
+  study_instance_uid TEXT,
+  evidence_sentence TEXT,
+  evidence_start INTEGER,
+  evidence_end INTEGER,
+  finding TEXT NOT NULL,
+  location TEXT,
+  size_value REAL,
+  size_unit TEXT,
+  next_exam TEXT,
+  next_exam_modality TEXT,
+  interval_value INTEGER,
+  interval_unit TEXT,
+  recommended_action_text TEXT,
+  guideline TEXT,
+  urgent_flag INTEGER NOT NULL DEFAULT 0,
+  needs_human_review INTEGER NOT NULL DEFAULT 0,
+  human_review_reasons_json TEXT,
+  comparison_status TEXT,
+  prior_accession TEXT,
+  prior_size TEXT,
+  confidence_score REAL NOT NULL DEFAULT 0,
+  confidence_band TEXT NOT NULL DEFAULT 'VERY_LOW' CHECK (confidence_band IN ('HIGH','MEDIUM','LOW','VERY_LOW')),
+  component_scores_json TEXT NOT NULL,
+  penalties_applied_json TEXT NOT NULL,
+  hard_stops_triggered_json TEXT NOT NULL,
+  recommended_workflow_action TEXT NOT NULL DEFAULT 'ESCALATE',
+  approval_enabled INTEGER NOT NULL DEFAULT 0,
+  model_version_id TEXT,
+  ruleset_id TEXT,
+  ruleset_version TEXT,
+  evidence_ids_json TEXT,
+  calculation_timestamp TEXT,
+  correlation_id TEXT,
+  case_priority TEXT,
+  ui_color TEXT,
+  suggested_outcome TEXT,
+  final_outcome TEXT,
+  decision_action TEXT,
+  evidence_reviewed INTEGER NOT NULL DEFAULT 0,
+  evidence_reviewed_by TEXT,
+  evidence_reviewed_at TEXT,
+  decided_by TEXT,
+  decided_role TEXT,
+  decided_at TEXT,
+  decision_reason TEXT,
+  outcome_change_reason TEXT,
+  rejection_reason_code TEXT,
+  escalation_reason_code TEXT,
+  target_review_role TEXT,
+  follow_up_order_id TEXT,
+  follow_up_accession_number TEXT,
+  follow_up_schedule_thread_id TEXT,
+  addendum_requested INTEGER NOT NULL DEFAULT 0,
+  addendum_request_note TEXT,
+  reminders_sent INTEGER NOT NULL DEFAULT 0,
+  contact_preference TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','scheduled','awaiting_radiology','escalated','completed','closed')),
+  owner_role TEXT,
+  owner_name TEXT,
+  referring_provider TEXT,
+  due_date TEXT,
+  overdue INTEGER NOT NULL DEFAULT 0,
+  days_overdue INTEGER NOT NULL DEFAULT 0,
+  escalation_level INTEGER NOT NULL DEFAULT 0,
+  escalation_history_json TEXT,
+  closure_reason TEXT,
+  closed_at TEXT,
+  review_duration_ms INTEGER,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (record_id) REFERENCES radiology_orders(record_id) ON DELETE CASCADE,
+  FOREIGN KEY (mrn) REFERENCES patients(mrn) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_orders_mrn ON radiology_orders(mrn);
 CREATE INDEX IF NOT EXISTS idx_orders_accession ON radiology_orders(accession_number);
 CREATE INDEX IF NOT EXISTS idx_orders_modality ON radiology_orders(modality);
@@ -241,6 +324,13 @@ CREATE INDEX IF NOT EXISTS idx_ai_sched_record_status ON ai_schedule_proposals(r
 CREATE INDEX IF NOT EXISTS idx_ai_sched_date_status ON ai_schedule_proposals(proposed_date, status);
 CREATE INDEX IF NOT EXISTS idx_acquire_check_status ON acquire_check_records(status);
 CREATE INDEX IF NOT EXISTS idx_acquire_check_qc ON acquire_check_records(qc_result);
+CREATE INDEX IF NOT EXISTS idx_followup_mrn ON follow_up_cases(mrn);
+CREATE INDEX IF NOT EXISTS idx_followup_record ON follow_up_cases(record_id);
+CREATE INDEX IF NOT EXISTS idx_followup_report ON follow_up_cases(report_id);
+CREATE INDEX IF NOT EXISTS idx_followup_status ON follow_up_cases(status);
+CREATE INDEX IF NOT EXISTS idx_followup_band ON follow_up_cases(confidence_band);
+CREATE INDEX IF NOT EXISTS idx_followup_overdue ON follow_up_cases(overdue);
+CREATE INDEX IF NOT EXISTS idx_followup_order_link ON follow_up_cases(follow_up_order_id);
 `;
 
 function ensureColumn(
@@ -346,5 +436,10 @@ export function ensureSchema(db: Database.Database): void {
   db.prepare(
     `INSERT OR IGNORE INTO app_settings (key, value, updated_by, updated_at)
      VALUES ('acquire_check_agent_url', 'http://127.0.0.1:8091', 'system', ?)`
+  ).run(nowIso());
+
+  db.prepare(
+    `INSERT OR IGNORE INTO app_settings (key, value, updated_by, updated_at)
+     VALUES ('follow_up_close_agent_url', 'http://127.0.0.1:8092', 'system', ?)`
   ).run(nowIso());
 }

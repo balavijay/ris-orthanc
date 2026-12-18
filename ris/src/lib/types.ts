@@ -165,6 +165,7 @@ export interface RadiologyOrderWithContext extends RadiologyOrder {
   signed_date_time: string | null;
   ai_draft?: AiDraft | null;
   acquire_check?: AcquireCheckRecord | null;
+  follow_up_case?: FollowUpCase | null;
   viewer_urls: ViewerUrls;
 }
 
@@ -210,6 +211,7 @@ export interface RadiologyReportWithContext extends RadiologyReport {
   performed_end_date_time: string | null;
   ai_draft?: AiDraft | null;
   acquire_check?: AcquireCheckRecord | null;
+  follow_up_case?: FollowUpCase | null;
   viewer_urls: ViewerUrls;
 }
 
@@ -260,6 +262,269 @@ export interface AppSettings {
   ai_endpoint_url: string;
   order_access_agent_url: string;
   acquire_check_agent_url: string;
+  follow_up_close_agent_url: string;
+}
+
+export type FollowUpConfidenceBand = 'HIGH' | 'MEDIUM' | 'LOW' | 'VERY_LOW';
+
+export type FollowUpUiColor = 'GREEN' | 'AMBER' | 'ORANGE' | 'RED';
+
+export type FollowUpStatus =
+  | 'open'
+  | 'scheduled'
+  | 'awaiting_radiology'
+  | 'escalated'
+  | 'completed'
+  | 'closed';
+
+export type FollowUpOutcome =
+  | 'Plan next visit'
+  | 'Return to radiology'
+  | 'Escalate'
+  | 'No further action';
+
+export type FollowUpDecisionAction =
+  | 'approve'
+  | 'reject'
+  | 'escalate'
+  | 'clinical_resolve';
+
+export interface FollowUpComponentScores {
+  model_confidence: number;
+  evidence_quality: number;
+  image_quality: number;
+  metadata_completeness: number;
+  image_report_agreement: number;
+  rule_applicability: number;
+  identity_integrity: number;
+}
+
+export interface FollowUpPenalty {
+  id: string;
+  condition?: string;
+  points: number;
+  reason?: string;
+}
+
+export interface FollowUpHardStop {
+  id: string;
+  condition?: string;
+  force_score_max: number;
+  action: string;
+  approval_enabled?: boolean;
+  reason: string;
+}
+
+export interface FollowUpEscalationEvent {
+  timestamp: string;
+  level: number;
+  tier_name: string;
+  target_role: string;
+  days_overdue: number;
+  reason: string;
+  reminder_sent?: boolean;
+}
+
+export interface FollowUpSignalOverrides {
+  raw_probability?: number;
+  no_key_image?: boolean;
+  no_localization?: boolean;
+  measurement_expected_but_missing?: boolean;
+  finding_spans_multiple_series_without_consistent_localization?: boolean;
+  source_instance_unavailable?: boolean;
+  severe_motion_or_artifact?: boolean;
+  moderate_motion_or_artifact?: boolean;
+  incomplete_anatomic_coverage?: boolean;
+  required_series_missing?: boolean;
+  unsupported_reconstruction_or_series?: boolean;
+  report_explicitly_conflicts_with_ai?: boolean;
+  report_silent_on_finding?: boolean;
+  finding_agrees_but_measurement_diff_within_tolerance?: boolean;
+  finding_agrees_but_location_uncertain?: boolean;
+  unsupported_finding_type?: boolean;
+  supported_finding_with_minor_context_gap?: boolean;
+  supported_finding_but_followup_rule_requires_missing_context?: boolean;
+  finding_supported_but_no_followup_rule_matches?: boolean;
+  identifier_mismatch_or_patient_conflict?: boolean;
+  identity_provisional_no_conflict?: boolean;
+  multiple_ai_findings_conflict?: boolean;
+  ood_flag?: boolean;
+  model_monitoring_status?: 'OK' | 'WARNING' | string;
+  prior_study_contradiction?: boolean;
+  model_version_status?: 'ACTIVE' | 'RETIRED' | 'UNAVAILABLE' | string;
+  [key: string]: unknown;
+}
+
+export interface FollowUpAgentHealth {
+  online: boolean;
+  url: string;
+  service?: string | null;
+  port?: number | null;
+  llm_mode?: 'openai' | 'rules_fallback' | 'rules' | string | null;
+  llm_model?: string | null;
+  openai_configured?: boolean;
+  checkpointer?: string | null;
+  ruleset_id?: string | null;
+  ruleset_version?: string | null;
+  pending_cases?: number | null;
+  error: string | null;
+}
+
+export interface FollowUpAgentPayload {
+  thread_id?: string | null;
+  case_id?: string | null;
+  case_creation_action?: 'CREATE_CASE' | 'LINK_TO_EXISTING_CASE' | 'DO_NOT_CREATE_CASE' | string;
+  linked_case_id?: string | null;
+  llm_mode?: string;
+  llm_model?: string | null;
+  extraction?: Record<string, unknown> | null;
+  confidence?: Record<string, unknown> | null;
+  decision_record?: Record<string, unknown> | null;
+  coordinator_actions?: Record<string, unknown> | null;
+  audit_trace: Array<string | AiScheduleAuditTraceEntry>;
+  [key: string]: unknown;
+}
+
+export interface FollowUpScheduleSummary {
+  proposal_id: number | null;
+  thread_id: string | null;
+  status: string | null;
+  proposed_date: string | null;
+  proposed_time: string | null;
+  proposed_room: string | null;
+  proposed_ae_title: string | null;
+  proposed_floor: string | null;
+  confidence_score: number | null;
+  rationale: string | null;
+  order_status: string | null;
+  scheduled_date_time: string | null;
+  scheduled_location: string | null;
+}
+
+export interface FollowUpCase {
+  case_id: string;
+  thread_id: string;
+  row_version: number;
+  record_id: string;
+  report_id: string | null;
+  accession_number: string;
+  mrn: string;
+  study_instance_uid: string | null;
+  evidence_sentence: string | null;
+  evidence_start: number | null;
+  evidence_end: number | null;
+  finding: string;
+  location: string | null;
+  size_value: number | null;
+  size_unit: string | null;
+  next_exam: string | null;
+  next_exam_modality: string | null;
+  interval_value: number | null;
+  interval_unit: string | null;
+  recommended_action_text: string | null;
+  guideline: string | null;
+  urgent_flag: number;
+  needs_human_review: number;
+  human_review_reasons_json: string | null;
+  human_review_reasons: string[];
+  comparison_status: string | null;
+  prior_accession: string | null;
+  prior_size: string | null;
+  confidence_score: number;
+  confidence_band: FollowUpConfidenceBand | string;
+  component_scores_json: string;
+  component_scores: FollowUpComponentScores;
+  penalties_applied_json: string;
+  penalties_applied: FollowUpPenalty[];
+  hard_stops_triggered_json: string;
+  hard_stops_triggered: FollowUpHardStop[];
+  recommended_workflow_action: string;
+  approval_enabled: number;
+  model_version_id: string | null;
+  ruleset_id: string | null;
+  ruleset_version: string | null;
+  evidence_ids_json: string | null;
+  evidence_ids: string[];
+  calculation_timestamp: string | null;
+  correlation_id: string | null;
+  case_priority: string | null;
+  ui_color: FollowUpUiColor | string | null;
+  suggested_outcome: FollowUpOutcome | string | null;
+  final_outcome: FollowUpOutcome | string | null;
+  decision_action: FollowUpDecisionAction | string | null;
+  evidence_reviewed: number;
+  evidence_reviewed_by: string | null;
+  evidence_reviewed_at: string | null;
+  decided_by: string | null;
+  decided_role: string | null;
+  decided_at: string | null;
+  decision_reason: string | null;
+  outcome_change_reason: string | null;
+  rejection_reason_code: string | null;
+  escalation_reason_code: string | null;
+  target_review_role: string | null;
+  follow_up_order_id: string | null;
+  follow_up_accession_number: string | null;
+  follow_up_schedule_thread_id: string | null;
+  follow_up_schedule?: FollowUpScheduleSummary | null;
+  addendum_requested: number;
+  addendum_request_note: string | null;
+  reminders_sent: number;
+  contact_preference: string | null;
+  status: FollowUpStatus;
+  owner_role: string | null;
+  owner_name: string | null;
+  referring_provider: string | null;
+  due_date: string | null;
+  overdue: number;
+  days_overdue: number;
+  escalation_level: number;
+  escalation_history_json: string | null;
+  escalation_history: FollowUpEscalationEvent[];
+  closure_reason: string | null;
+  closed_at: string | null;
+  review_duration_ms: number | null;
+  payload_json: string;
+  payload?: FollowUpAgentPayload | null;
+  created_at: string;
+  updated_at: string;
+  patient_name?: string;
+  date_of_birth?: string | null;
+  administrative_sex?: string | null;
+  modality?: string;
+  requested_procedure_description?: string;
+  signed_date_time?: string | null;
+  radiologist_name?: string | null;
+  report_status?: string | null;
+  viewer_urls?: ViewerUrls;
+}
+
+export interface FollowUpKpis {
+  total_cases: number;
+  open_pending_review: number;
+  scheduled_count: number;
+  awaiting_radiology_count: number;
+  escalated_count: number;
+  completed_count: number;
+  closed_count: number;
+  band_counts: {
+    HIGH: number;
+    MEDIUM: number;
+    LOW: number;
+    VERY_LOW: number;
+  };
+  hard_stop_count: number;
+  blocked_approval_count: number;
+  overdue_count: number;
+  on_time_rate_pct: number;
+  override_rate_pct: number;
+  avg_review_duration_ms: number | null;
+}
+
+export interface FollowUpListResponse {
+  cases: FollowUpCase[];
+  health: FollowUpAgentHealth;
+  kpis: FollowUpKpis;
 }
 
 export interface AcquireCheckAgentHealth {
@@ -612,6 +877,17 @@ export interface DashboardResponse {
   pacsHealth: PacsHealthResponse;
   recentAuditLogs: AuditLog[];
 }
+
+export interface PatientListItem extends Patient {
+  row_id?: number;
+  order_count: number;
+  last_order_date: string | null;
+  latest_allergy_status: string | null;
+  case_status: string;
+  accession_numbers?: string[];
+}
+
+export type PatientWithStats = PatientListItem;
 
 export interface PatientDetailResponse {
   patient: Patient;

@@ -226,6 +226,7 @@ export default function AdminPage() {
   const [aiEndpointUrl, setAiEndpointUrl] = useState('');
   const [orderAccessAgentUrl, setOrderAccessAgentUrl] = useState('');
   const [acquireCheckAgentUrl, setAcquireCheckAgentUrl] = useState('');
+  const [followUpCloseAgentUrl, setFollowUpCloseAgentUrl] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -278,6 +279,7 @@ export default function AdminPage() {
       setAiEndpointUrl(sj.ai_endpoint_url ?? '');
       setOrderAccessAgentUrl(sj.order_access_agent_url ?? '');
       setAcquireCheckAgentUrl(sj.acquire_check_agent_url ?? '');
+      setFollowUpCloseAgentUrl(sj.follow_up_close_agent_url ?? '');
     }
   }, [currentUser, encSearch, logSearch, logTier]);
 
@@ -427,6 +429,7 @@ export default function AdminPage() {
           ai_endpoint_url: aiEndpointUrl.trim(),
           order_access_agent_url: orderAccessAgentUrl.trim(),
           acquire_check_agent_url: acquireCheckAgentUrl.trim(),
+          follow_up_close_agent_url: followUpCloseAgentUrl.trim(),
         }),
       });
       const json = await res.json();
@@ -442,6 +445,7 @@ export default function AdminPage() {
       setAiEndpointUrl(json.ai_endpoint_url ?? '');
       setOrderAccessAgentUrl(json.order_access_agent_url ?? '');
       setAcquireCheckAgentUrl(json.acquire_check_agent_url ?? '');
+      setFollowUpCloseAgentUrl(json.follow_up_close_agent_url ?? '');
       pushToast({
         type: 'success',
         title: 'Integrations Configuration Saved',
@@ -453,6 +457,8 @@ export default function AdminPage() {
           json.order_access_agent_url || 'http://127.0.0.1:8090'
         } · Acquire & Check Agent: ${
           json.acquire_check_agent_url || 'http://127.0.0.1:8091'
+        } · Follow-Up & Close Agent: ${
+          json.follow_up_close_agent_url || 'http://127.0.0.1:8092'
         }`,
       });
       loadAdminData();
@@ -630,6 +636,27 @@ export default function AdminPage() {
             <p className="mt-1.5 text-[11px] text-slate-500">
               Base URL for the Project 5 LangGraph 3-agent Acquire &amp; Check microservice
               (default <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-slate-800">http://127.0.0.1:8091</code>).
+            </p>
+          </div>
+
+          <div className="lg:col-span-2">
+            <label
+              htmlFor="cfg-follow-up-close-agent-url"
+              className="mb-1 block font-semibold text-slate-700"
+            >
+              Follow-Up &amp; Close Agent URL (Project 6)
+            </label>
+            <input
+              id="cfg-follow-up-close-agent-url"
+              type="text"
+              value={followUpCloseAgentUrl}
+              onChange={(e) => setFollowUpCloseAgentUrl(e.target.value)}
+              placeholder="http://127.0.0.1:8092"
+              className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 focus:border-sky-600 focus:bg-white focus:outline-none"
+            />
+            <p className="mt-1.5 text-[11px] text-slate-500">
+              Base URL for the Project 6 LangGraph 3-agent Follow-Up &amp; Close (IFFA) microservice
+              (default <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-slate-800">http://127.0.0.1:8092</code>).
             </p>
           </div>
         </div>

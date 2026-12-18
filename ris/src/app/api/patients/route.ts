@@ -10,6 +10,7 @@ interface PatientListRow extends Patient {
   last_order_date: string | null;
   latest_allergy_status: string | null;
   case_status: string;
+  accession_numbers?: string[];
 }
 
 export async function GET(req: NextRequest) {
@@ -72,6 +73,20 @@ export async function GET(req: NextRequest) {
     `)
     .all(...params) as PatientListRow[];
 
+  const accRows = db
+    .prepare(
+      'SELECT mrn, accession_number FROM radiology_orders ORDER BY order_date_time DESC, rowid DESC'
+    )
+    .all() as Array<{ mrn: string; accession_number: string }>;
+
+  const accByMrn = new Map<string, string[]>();
+  for (const row of accRows) {
+    if (!accByMrn.has(row.mrn)) {
+      accByMrn.set(row.mrn, []);
+    }
+    accByMrn.get(row.mrn)!.push(row.accession_number);
+  }
+
   const filtered =
     caseStatus && caseStatus.toUpperCase() !== 'ALL'
       ? rows.filter(
@@ -81,7 +96,12 @@ export async function GET(req: NextRequest) {
         )
       : rows;
 
-  return NextResponse.json({ patients: filtered.map((r) => ({ ...r })) });
+  return NextResponse.json({
+    patients: filtered.map((r) => ({
+      ...r,
+      accession_numbers: accByMrn.get(r.mrn) ?? [],
+    })),
+  });
 }
 
 export async function POST(req: NextRequest) {

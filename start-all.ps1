@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Starts Orthanc Active (8042/4242), Orthanc Archive (8043/4243), RIS Next.js (3006), Order & Access Agent (8090), and Acquire & Check Agent (8091) locally without Docker.
+  Starts Orthanc Active (8042/4242), Orthanc Archive (8043/4243), RIS Next.js (3006), Order & Access Agent (8090), Acquire & Check Agent (8091), and Follow-Up & Close Agent (8092) locally without Docker.
 .PARAMETER Dev
   Start RIS in Next.js dev mode (`npm.cmd run dev`) instead of production (`npm.cmd run start`).
 #>
@@ -155,13 +155,27 @@ $AcquireCheckAgentPid = Start-BgProcess `
     -ArgumentList @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8091") `
     -WorkingDirectory $AcquireAgentDir
 
+$FollowUpAgentDir = Join-Path $Root "follow-up-close-agent"
+$FollowUpAgentPython = Join-Path $FollowUpAgentDir ".venv\Scripts\python.exe"
+if (-not (Test-Path $FollowUpAgentPython)) {
+    Write-Host "[Follow-Up & Close Agent] Creating Python virtual environment and installing dependencies..." -ForegroundColor Cyan
+    & python -m venv (Join-Path $FollowUpAgentDir ".venv")
+    & $FollowUpAgentPython -m pip install -r (Join-Path $FollowUpAgentDir "requirements.txt")
+}
+$FollowUpCloseAgentPid = Start-BgProcess `
+    -Name "follow-up-close-agent" `
+    -FilePath $FollowUpAgentPython `
+    -ArgumentList @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8092") `
+    -WorkingDirectory $FollowUpAgentDir
+
 $PidMap = @{
-    startedAt          = (Get-Date).ToString("o")
-    orthancActive      = $ActivePid
-    orthancArchive     = $ArchivePid
-    ris                = $RisPid
-    orderAccessAgent   = $OrderAccessAgentPid
-    acquireCheckAgent  = $AcquireCheckAgentPid
+    startedAt           = (Get-Date).ToString("o")
+    orthancActive       = $ActivePid
+    orthancArchive      = $ArchivePid
+    ris                 = $RisPid
+    orderAccessAgent    = $OrderAccessAgentPid
+    acquireCheckAgent   = $AcquireCheckAgentPid
+    followUpCloseAgent  = $FollowUpCloseAgentPid
 }
 $PidFile = Join-Path $Root ".local-pids.json"
 $PidMap | ConvertTo-Json | Set-Content -Path $PidFile -Encoding UTF8
@@ -189,14 +203,16 @@ Wait-HttpPort -Port 8043 -Label "orthanc-archive" | Out-Null
 Wait-HttpPort -Port 3006 -Label "ris" | Out-Null
 Wait-HttpPort -Port 8090 -Label "order-access-agent" | Out-Null
 Wait-HttpPort -Port 8091 -Label "acquire-check-agent" | Out-Null
+Wait-HttpPort -Port 8092 -Label "follow-up-close-agent" | Out-Null
 
 Write-Host ""
-Write-Host "All 5 services started without Docker:" -ForegroundColor Cyan
-Write-Host "  Project 1 (RIS Portal)            : http://localhost:3006"
-Write-Host "  Project 2 (Orthanc Active)        : http://localhost:8042/ui/app/  (DICOM 4242, AET ORTHANC_ACTIVE)"
-Write-Host "  Project 3 (Orthanc Archive)       : http://localhost:8043/ui/app/  (DICOM 4243, AET ORTHANC_ARCHIVE)"
-Write-Host "  Project 4 (Order & Access Agent)  : http://127.0.0.1:8090/health   (LangGraph + FastAPI)"
-Write-Host "  Project 5 (Acquire & Check Agent) : http://127.0.0.1:8091/health   (LangGraph + FastAPI)"
+Write-Host "All 6 services started without Docker:" -ForegroundColor Cyan
+Write-Host "  Project 1 (RIS Portal)              : http://localhost:3006"
+Write-Host "  Project 2 (Orthanc Active)          : http://localhost:8042/ui/app/  (DICOM 4242, AET ORTHANC_ACTIVE)"
+Write-Host "  Project 3 (Orthanc Archive)         : http://localhost:8043/ui/app/  (DICOM 4243, AET ORTHANC_ARCHIVE)"
+Write-Host "  Project 4 (Order & Access Agent)    : http://127.0.0.1:8090/health   (LangGraph + FastAPI)"
+Write-Host "  Project 5 (Acquire & Check Agent)   : http://127.0.0.1:8091/health   (LangGraph + FastAPI)"
+Write-Host "  Project 6 (Follow-Up & Close Agent) : http://127.0.0.1:8092/health   (LangGraph + FastAPI)"
 Write-Host ""
 Write-Host "Shared credentials: admin / Admin@123 | elena / Radio@123 | daniel / Doctor@123 | ravi / Tech@123"
 Write-Host "Logs: $LogsDir   |   Stop all: .\stop-all.ps1"

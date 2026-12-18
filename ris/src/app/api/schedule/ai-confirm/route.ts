@@ -213,6 +213,14 @@ export async function POST(req: NextRequest) {
         ts,
         proposalId
       );
+
+      db.prepare(
+        `UPDATE follow_up_cases
+         SET due_date = COALESCE(due_date, ?),
+             status = CASE WHEN status IN ('open', 'escalated') THEN 'scheduled' ELSE status END,
+             updated_at = ?
+         WHERE follow_up_order_id = ?`
+      ).run(finalDate, ts, existingOrder.record_id);
     })();
 
     const agentDecision = await sendAgentDecision(proposal.thread_id, {

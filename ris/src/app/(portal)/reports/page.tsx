@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   Archive,
@@ -10,6 +11,9 @@ import {
   CheckCircle2,
   ChevronRight,
   Circle,
+  ClipboardCheck,
+  ExternalLink,
+  Eye,
   FileClock,
   FileText,
   History,
@@ -38,6 +42,8 @@ import type {
   AcquireCheckRecord,
   AiDraft,
   AuditLog,
+  FollowUpCase,
+  Patient,
   PatientDetailResponse,
   RadiologyOrderWithContext,
   RadiologyReport,
@@ -159,6 +165,60 @@ function severityBadgeClass(severity: string): string {
   if (s === 'high') return 'bg-amber-100 text-amber-900 ring-amber-300';
   if (s === 'moderate') return 'bg-sky-100 text-sky-900 ring-sky-300';
   return 'bg-emerald-50 text-emerald-800 ring-emerald-200';
+}
+
+function followUpBandBadgeClass(
+  band?: string | null,
+  uiColor?: string | null
+): string {
+  const c = (uiColor || '').toUpperCase();
+  const b = (band || '').toUpperCase();
+  if (c === 'GREEN' || b === 'HIGH') {
+    return 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-300 hover:bg-emerald-100';
+  }
+  if (c === 'AMBER' || b === 'MEDIUM') {
+    return 'bg-amber-50 text-amber-800 ring-1 ring-amber-300 hover:bg-amber-100';
+  }
+  if (c === 'ORANGE' || b === 'LOW') {
+    return 'bg-orange-50 text-orange-800 ring-1 ring-orange-300 hover:bg-orange-100';
+  }
+  return 'bg-rose-100 text-rose-800 ring-1 ring-rose-300 hover:bg-rose-200';
+}
+
+function IffaFollowUpBadge({
+  followUpCase,
+  compact = false,
+}: {
+  followUpCase?: FollowUpCase | null;
+  compact?: boolean;
+}) {
+  if (!followUpCase) return null;
+  const band = (followUpCase.confidence_band || 'UNKNOWN').toUpperCase();
+  const score = Math.round(Number(followUpCase.confidence_score ?? 0));
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <Link
+        href={`/follow-ups?caseId=${encodeURIComponent(followUpCase.case_id)}`}
+        onClick={(e) => e.stopPropagation()}
+        title={`IFFA Case ${followUpCase.case_id} · ${followUpCase.finding} (${followUpCase.status})`}
+        className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-bold transition ${
+          compact ? 'text-[9px]' : 'text-[10px]'
+        } ${followUpBandBadgeClass(followUpCase.confidence_band, followUpCase.ui_color)}`}
+      >
+        <ClipboardCheck className={compact ? 'h-2.5 w-2.5' : 'h-3 w-3'} />
+        IFFA {score} · {band}
+      </Link>
+      {followUpCase.addendum_requested === 1 && (
+        <span
+          className={`inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 font-bold text-amber-900 ring-1 ring-amber-300 ${
+            compact ? 'text-[9px]' : 'text-[10px]'
+          }`}
+        >
+          Addendum Req
+        </span>
+      )}
+    </span>
+  );
 }
 
 function AcquireCheckHandoffBadges({
@@ -358,6 +418,7 @@ export default function ReportsPage() {
   const [aiAssistedFlag, setAiAssistedFlag] = useState(false);
   const [saving, setSaving] = useState(false);
   const [transferring, setTransferring] = useState(false);
+  const [extractingFollowUp, setExtractingFollowUp] = useState(false);
 
   // PersistAI RadAssist state
   const [aiDraftMap, setAiDraftMap] = useState<Record<string, AiDraft>>({});
@@ -365,10 +426,15 @@ export default function ReportsPage() {
   const [aiStepIndex, setAiStepIndex] = useState(0);
   const [checkedFindings, setCheckedFindings] = useState<boolean[]>([]);
 
-  // Prior exams cache per MRN
+  // Prior exams cache per MRN & Read-only Prior Exam Results modal
   const [patientHistoryCache, setPatientHistoryCache] = useState<
     Record<string, PatientDetailResponse>
   >({});
+  const [priorResultModal, setPriorResultModal] = useState<{
+    order: RadiologyOrderWithContext;
+    report: RadiologyReport;
+    patient: Patient;
+  } | null>(null);
 
   // Printable report & Distribute modals
   const [printableReport, setPrintableReport] =
@@ -900,6 +966,71 @@ export default function ReportsPage() {
     }
   }
 
+  async function handleExtractFollowUp(reportId: string) {
+    setExtractingFollowUp(true);
+    try {
+      const res = await fetch('/api/follow-ups/extract', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ report_id: reportId }),
+      });
+      const json = await res.json();
+      if (json.offline) {
+        pushToast({
+          type: 'error',
+          title: 'Follow-Up & Close Agent Offline (:8092)',
+          description:
+            json.error ||
+            'Start Project 6 agent on :8092 to run IFFA extraction.',
+        });
+        return;
+      }
+      if (!res.ok) {
+        pushToast({
+          type: 'error',
+          title: 'IFFA extraction failed',
+          description: json.error || `HTTP ${res.status}`,
+        });
+        return;
+      }
+      const action = json.case_creation_action || json.action;
+      const fc: FollowUpCase | undefined = json.case || json.follow_up_case;
+      if (action === 'DO_NOT_CREATE_CASE') {
+        pushToast({
+          type: 'info',
+          title: 'No follow-up case created',
+          description:
+            json.message ||
+            'Report contains negation or no actionable follow-up recommendation.',
+        });
+      } else if (fc) {
+        pushToast({
+          type: 'success',
+          title:
+            action === 'LINK_TO_EXISTING_CASE'
+              ? `Linked to existing IFFA case ${fc.case_id}`
+              : `IFFA Follow-Up Case ${fc.case_id}`,
+          description: `${fc.finding} · Score ${Math.round(fc.confidence_score)}/100 (${fc.confidence_band})`,
+        });
+      } else {
+        pushToast({
+          type: 'success',
+          title: 'Follow-Up (IFFA) extraction complete',
+          description: json.message || undefined,
+        });
+      }
+      await loadReports();
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'IFFA extraction error',
+        description: err instanceof Error ? err.message : 'Request failed',
+      });
+    } finally {
+      setExtractingFollowUp(false);
+    }
+  }
+
   function toPrintableModel(rep: RadiologyReportWithContext): PrintableReportModel {
     return {
       report_id: rep.report_id,
@@ -1362,6 +1493,14 @@ export default function ReportsPage() {
                         />
                       </div>
                     )}
+                    {rep.follow_up_case && (
+                      <div className="mt-1.5">
+                        <IffaFollowUpBadge
+                          followUpCase={rep.follow_up_case}
+                          compact
+                        />
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1403,6 +1542,12 @@ export default function ReportsPage() {
                           acquireCheck={activeCase.acquire_check}
                         />
                       )}
+                      {selected.kind === 'report' &&
+                        selected.report.follow_up_case && (
+                          <IffaFollowUpBadge
+                            followUpCase={selected.report.follow_up_case}
+                          />
+                        )}
                     </div>
                     <h2 className="mt-1.5 text-base font-bold text-slate-900">
                       {activeCase.requested_procedure_description}
@@ -1458,9 +1603,9 @@ export default function ReportsPage() {
                   </div>
                 </div>
 
-                {/* Reporting Context Bar: Prior Exams + Report Actions */}
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                {/* Reporting Context Bar: Prior Exams + IFFA Extract Action */}
+                <div className="mt-3 flex flex-wrap items-start justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs">
+                  <div className="flex flex-1 flex-wrap items-center gap-2">
                     <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase text-slate-500">
                       <History className="h-3.5 w-3.5 text-slate-500" />
                       Prior Exams:
@@ -1470,96 +1615,138 @@ export default function ReportsPage() {
                         None on record
                       </span>
                     ) : (
-                      priorExams.map(({ order: priOrd, report: priRep, patient }) => (
-                        <button
-                          key={priOrd.record_id}
-                          type="button"
-                          onClick={() => {
-                            if (priRep) {
-                              setPrintableReport({
-                                report_id: priRep.report_id,
-                                record_id: priRep.record_id,
-                                accession_number: priRep.accession_number,
-                                mrn: priOrd.mrn,
-                                patient_name:
-                                  `${patient.legal_given_name} ${patient.legal_family_name}`.trim(),
-                                date_of_birth: patient.date_of_birth,
-                                administrative_sex: patient.administrative_sex,
-                                modality: priOrd.modality,
-                                requested_procedure_description:
-                                  priOrd.requested_procedure_description,
-                                clinical_indication: priOrd.clinical_indication,
-                                clinical_history: priRep.clinical_history,
-                                technique: priRep.technique,
-                                findings: priRep.findings,
-                                impression: priRep.impression,
-                                critical_finding_flag:
-                                  priRep.critical_finding_flag,
-                                critical_acknowledged:
-                                  priRep.critical_acknowledged,
-                                critical_ack_by: priRep.critical_ack_by,
-                                critical_ack_at: priRep.critical_ack_at,
-                                report_status: priRep.report_status,
-                                radiologist_name: priRep.radiologist_name,
-                                radiologist_id: priRep.radiologist_id,
-                                signed_date_time: priRep.signed_date_time,
-                                ai_assisted: priRep.ai_assisted,
-                                distributed_channels:
-                                  priRep.distributed_channels,
-                                distributed_at: priRep.distributed_at,
-                              });
-                            } else {
-                              pushToast({
-                                type: 'info',
-                                title: `Prior exam ${priOrd.accession_number}`,
-                                description: `${priOrd.requested_procedure_description} (${priOrd.order_status}) — no report signed yet.`,
-                              });
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-sky-700 hover:border-sky-300 hover:bg-sky-50"
-                        >
-                          <span className="font-mono font-bold">
-                            {priOrd.modality}
-                          </span>
-                          <span className="max-w-[130px] truncate">
-                            {priOrd.requested_procedure_description}
-                          </span>
-                          <span className="text-slate-400">
-                            ({formatDate(priOrd.order_date_time)})
-                          </span>
-                        </button>
-                      ))
+                      priorExams.map(({ order: priOrd, report: priRep, patient }) => {
+                        const priorDicomUrl =
+                          priOrd.pacs_tier !== 'NONE'
+                            ? priOrd.viewer_urls?.persistentViewerUrl ||
+                              priOrd.viewer_urls?.ohifViewerUrl ||
+                              null
+                            : null;
+                        return (
+                          <div
+                            key={priOrd.record_id}
+                            className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] shadow-xs"
+                          >
+                            <ModalityBadge modality={priOrd.modality} />
+                            <span className="max-w-[160px] truncate font-semibold text-slate-800">
+                              {priOrd.requested_procedure_description}
+                            </span>
+                            <span className="font-mono text-[10px] font-bold text-slate-600">
+                              ACC: {priOrd.accession_number}
+                            </span>
+                            <span className="text-[10px] text-slate-400">
+                              {formatDate(priOrd.order_date_time)}
+                            </span>
+
+                            {priRep ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPriorResultModal({
+                                    order: priOrd,
+                                    report: priRep,
+                                    patient,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800 hover:bg-sky-100"
+                              >
+                                <Eye className="h-2.5 w-2.5" />
+                                Results
+                              </button>
+                            ) : (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
+                                No Report
+                              </span>
+                            )}
+
+                            {priorDicomUrl ? (
+                              <a
+                                href={priorDicomUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={`Tier: ${priOrd.pacs_tier}${priOrd.study_instance_uid ? ` · Study UID: ${priOrd.study_instance_uid}` : ''}`}
+                                className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800 hover:bg-indigo-100"
+                              >
+                                <ExternalLink className="h-2.5 w-2.5" />
+                                DICOM
+                              </a>
+                            ) : (
+                              <span
+                                title={
+                                  priOrd.pacs_tier === 'NONE'
+                                    ? 'No DICOM archived in PACS'
+                                    : `Tier: ${priOrd.pacs_tier}${priOrd.study_instance_uid ? ` · Study UID: ${priOrd.study_instance_uid}` : ''}`
+                                }
+                                className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-400"
+                              >
+                                No DICOM
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })
                     )}
                   </div>
 
-                  {selected.kind === 'report' && (
+                  {selected.kind === 'report' && canAckOrDistribute && (
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
+                        disabled={extractingFollowUp}
                         onClick={() =>
-                          setPrintableReport(toPrintableModel(selected.report))
+                          void handleExtractFollowUp(selected.report.report_id)
                         }
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                        className="inline-flex items-center gap-1 rounded-md border border-teal-300 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50"
                       >
-                        <Printer className="h-3 w-3" />
-                        Print / View
+                        {extractingFollowUp ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <ClipboardCheck className="h-3 w-3" />
+                        )}
+                        {extractingFollowUp
+                          ? 'Extracting…'
+                          : 'Extract Follow-Up (IFFA)'}
                       </button>
-                      {canAckOrDistribute && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedChannels(['Portal', 'EMR']);
-                            setDistributeTarget(toPrintableModel(selected.report));
-                          }}
-                          className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-100"
-                        >
-                          <Send className="h-3 w-3" />
-                          Distribute
-                        </button>
-                      )}
                     </div>
                   )}
                 </div>
+
+                {/* Stage 5 -> 4 Addendum Requested Banner */}
+                {selected.kind === 'report' &&
+                  selected.report.follow_up_case?.addendum_requested === 1 && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                        <div>
+                          <p className="font-bold uppercase tracking-wide text-amber-900">
+                            Addendum Requested (Stage 5 → 4)
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-amber-900">
+                            Follow-up case{' '}
+                            <span className="font-mono font-bold">
+                              {selected.report.follow_up_case.case_id}
+                            </span>{' '}
+                            was returned to radiology for clarification/addendum.
+                            {selected.report.follow_up_case.addendum_request_note && (
+                              <>
+                                {' '}
+                                Note:{' '}
+                                <span className="font-medium">
+                                  {selected.report.follow_up_case.addendum_request_note}
+                                </span>
+                              </>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                      <Link
+                        href={`/follow-ups?caseId=${encodeURIComponent(selected.report.follow_up_case.case_id)}`}
+                        className="rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                      >
+                        Open IFFA Case →
+                      </Link>
+                    </div>
+                  )}
 
                 {/* Critical Ack / Distribution Status Banner for existing reports */}
                 {selected.kind === 'report' &&
@@ -1604,6 +1791,43 @@ export default function ReportsPage() {
                             Record Critical Ack
                           </button>
                         )}
+                    </div>
+                  )}
+
+                {/* Stage 5 -> 4 Addendum Requested Banner */}
+                {selected.kind === 'report' &&
+                  selected.report.follow_up_case?.addendum_requested === 1 && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                        <div>
+                          <p className="font-bold uppercase tracking-wide text-amber-900">
+                            Addendum Requested (Stage 5 → 4)
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-amber-900">
+                            Follow-up case{' '}
+                            <span className="font-mono font-bold">
+                              {selected.report.follow_up_case.case_id}
+                            </span>{' '}
+                            was returned to radiology for clarification/addendum.
+                            {selected.report.follow_up_case.addendum_request_note && (
+                              <>
+                                {' '}
+                                Note:{' '}
+                                <span className="font-medium">
+                                  {selected.report.follow_up_case.addendum_request_note}
+                                </span>
+                              </>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                      <Link
+                        href={`/follow-ups?caseId=${encodeURIComponent(selected.report.follow_up_case.case_id)}`}
+                        className="rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                      >
+                        Open IFFA Case →
+                      </Link>
                     </div>
                   )}
 
@@ -2027,6 +2251,174 @@ export default function ReportsPage() {
           }
         />
       </div>
+
+      {/* Dedicated Read-Only Prior Exam Results Modal (no Print/Distribute buttons) */}
+      {priorResultModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 print:hidden">
+          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-900 px-6 py-4 text-white">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <History className="h-4 w-4 text-sky-400" />
+                  <h3 className="text-sm font-bold">
+                    Prior Exam Results — ACC:{' '}
+                    {priorResultModal.order.accession_number}
+                  </h3>
+                  <ModalityBadge modality={priorResultModal.order.modality} />
+                  <ReportStatusBadge
+                    status={priorResultModal.report.report_status}
+                    critical={priorResultModal.report.critical_finding_flag}
+                  />
+                </div>
+                <p className="mt-0.5 text-xs text-slate-300">
+                  {`${priorResultModal.patient.legal_given_name} ${priorResultModal.patient.legal_family_name}`.trim()}{' '}
+                  · MRN:{' '}
+                  <span className="font-mono font-semibold">
+                    {priorResultModal.order.mrn}
+                  </span>{' '}
+                  · {priorResultModal.order.requested_procedure_description}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPriorResultModal(null)}
+                className="rounded p-1 text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-6 text-xs text-slate-800">
+              <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-3">
+                <div>
+                  <span className="text-slate-500">Prior ACC#:</span>{' '}
+                  <strong className="font-mono text-slate-900">
+                    {priorResultModal.order.accession_number}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">MRN:</span>{' '}
+                  <strong className="font-mono text-slate-900">
+                    {priorResultModal.order.mrn}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">Patient:</span>{' '}
+                  <strong>
+                    {`${priorResultModal.patient.legal_given_name} ${priorResultModal.patient.legal_family_name}`.trim()}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">Modality:</span>{' '}
+                  <strong>{priorResultModal.order.modality}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">Radiologist:</span>{' '}
+                  <strong>
+                    {priorResultModal.report.radiologist_name || '—'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">Signed Date:</span>{' '}
+                  <strong>
+                    {formatDateTime(priorResultModal.report.signed_date_time)}
+                  </strong>
+                </div>
+                <div className="sm:col-span-3">
+                  <span className="text-slate-500">Procedure:</span>{' '}
+                  <strong>
+                    {priorResultModal.order.requested_procedure_description}
+                  </strong>
+                </div>
+              </div>
+
+              {priorResultModal.report.critical_finding_flag === 1 && (
+                <div
+                  className={`rounded-lg border p-3 ${
+                    priorResultModal.report.critical_acknowledged
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                      : 'border-rose-300 bg-rose-50 text-rose-900'
+                  }`}
+                >
+                  <p className="font-bold uppercase">
+                    ⚠ Critical Finding Alert
+                  </p>
+                  <p className="mt-0.5">
+                    {priorResultModal.report.critical_acknowledged
+                      ? `Acknowledged by ${priorResultModal.report.critical_ack_by || 'Clinician'} (${formatDateTime(priorResultModal.report.critical_ack_at)}).`
+                      : 'Critical finding flagged on prior report (pending acknowledgement).'}
+                  </p>
+                </div>
+              )}
+
+              <div>
+                <h4 className="font-bold uppercase tracking-wider text-slate-600">
+                  Clinical History
+                </h4>
+                <p className="mt-1 whitespace-pre-wrap leading-relaxed text-slate-800">
+                  {priorResultModal.report.clinical_history ||
+                    priorResultModal.order.clinical_indication ||
+                    '—'}
+                </p>
+              </div>
+
+              <div>
+                <h4 className="font-bold uppercase tracking-wider text-slate-600">
+                  Technique
+                </h4>
+                <p className="mt-1 whitespace-pre-wrap leading-relaxed text-slate-800">
+                  {priorResultModal.report.technique || '—'}
+                </p>
+              </div>
+
+              <div>
+                <h4 className="font-bold uppercase tracking-wider text-slate-600">
+                  Findings
+                </h4>
+                <p className="mt-1 whitespace-pre-wrap leading-relaxed text-slate-900">
+                  {priorResultModal.report.findings || '—'}
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <h4 className="font-bold uppercase tracking-wider text-slate-700">
+                  Impression
+                </h4>
+                <p className="mt-1 whitespace-pre-wrap text-sm font-semibold text-slate-900">
+                  {priorResultModal.report.impression || '—'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-6 py-3.5">
+              {priorResultModal.order.pacs_tier !== 'NONE' &&
+                (priorResultModal.order.viewer_urls?.persistentViewerUrl ||
+                  priorResultModal.order.viewer_urls?.ohifViewerUrl) && (
+                  <a
+                    href={
+                      priorResultModal.order.viewer_urls.persistentViewerUrl ||
+                      priorResultModal.order.viewer_urls.ohifViewerUrl ||
+                      '#'
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mr-auto inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Open Prior DICOM
+                  </a>
+                )}
+              <button
+                type="button"
+                onClick={() => setPriorResultModal(null)}
+                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Printable Formatted Radiology Report Modal */}
       {printableReport && (

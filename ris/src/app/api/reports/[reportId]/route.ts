@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getAcquireCheckMapByRecordIds } from '@/lib/acquire-check-client';
 import { requireAuth } from '@/lib/auth';
 import { getDb } from '@/lib/db';
+import {
+  completeLinkedFollowUpIfApplicable,
+  extractAndStoreFollowUp,
+  getFollowUpCaseByRecordId,
+} from '@/lib/follow-up-client';
 import { emitHl7Message } from '@/lib/hl7';
 import {
   getAiDraftMapByRecordIds,
@@ -9,6 +15,36 @@ import {
 } from '@/lib/queries';
 import type { Patient, RadiologyOrder, RadiologyReport } from '@/lib/types';
 import { upsertRadiologyReport } from '../../../../../scripts/crud-operations';
+
+export async function GET(
+  req: NextRequest,
+  context: { params: Promise<{ reportId: string }> }
+) {
+  const auth = await requireAuth(req, ['ADMIN', 'DOCTOR', 'RADIOLOGIST']);
+  if ('response' in auth) return auth.response;
+
+  const { reportId } = await context.params;
+  const db = getDb();
+  const row = db
+    .prepare(`${REPORT_WITH_CONTEXT_SELECT} WHERE r.report_id = ? LIMIT 1`)
+    .get(reportId) as Parameters<typeof hydrateReportRow>[0] | undefined;
+
+  if (!row) {
+    return NextResponse.json({ error: 'Report not found' }, { status: 404 });
+  }
+
+  const draftMap = getAiDraftMapByRecordIds(db, [row.record_id]);
+  const acquireCheckMap = getAcquireCheckMapByRecordIds(db, [row.record_id]);
+  const followUpCase = getFollowUpCaseByRecordId(db, row.record_id);
+
+  return NextResponse.json({
+    report: {
+      ...hydrateReportRow(row, draftMap.get(row.record_id) ?? null),
+      acquire_check: acquireCheckMap.get(row.record_id) ?? null,
+      follow_up_case: followUpCase,
+    },
+  });
+}
 
 export async function PATCH(
   req: NextRequest,
@@ -85,12 +121,52 @@ export async function PATCH(
     }
   }
 
+  let completedLinkedCases: unknown[] = [];
+  let followUpExtraction: Record<string, unknown> | null = null;
+  if (updated.report_status === 'Final') {
+    try {
+      completedLinkedCases = completeLinkedFollowUpIfApplicable(
+        db,
+        updated.record_id,
+        updated.report_id,
+        auth.user.username
+      );
+    } catch {
+      // non-blocking on report sign-off
+    }
+    try {
+      const ext = await extractAndStoreFollowUp(
+        db,
+        updated.report_id,
+        auth.user.username
+      );
+      followUpExtraction = {
+        ok: ext.ok,
+        offline: ext.offline,
+        action: ext.action ?? null,
+        case_id: ext.case?.case_id ?? ext.linked_case_id ?? null,
+      };
+    } catch {
+      // non-blocking if Project 6 is offline
+    }
+  }
+
   const row = db
     .prepare(`${REPORT_WITH_CONTEXT_SELECT} WHERE r.report_id = ? LIMIT 1`)
     .get(reportId) as Parameters<typeof hydrateReportRow>[0];
   const draftMap = getAiDraftMapByRecordIds(db, [updated.record_id]);
+  const acquireCheckMap = getAcquireCheckMapByRecordIds(db, [
+    updated.record_id,
+  ]);
+  const followUpCase = getFollowUpCaseByRecordId(db, updated.record_id);
 
   return NextResponse.json({
-    report: hydrateReportRow(row, draftMap.get(updated.record_id) ?? null),
+    report: {
+      ...hydrateReportRow(row, draftMap.get(updated.record_id) ?? null),
+      acquire_check: acquireCheckMap.get(updated.record_id) ?? null,
+      follow_up_case: followUpCase,
+    },
+    completedLinkedCases,
+    followUpExtraction,
   });
 }

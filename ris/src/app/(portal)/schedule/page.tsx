@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bot,
@@ -171,6 +171,19 @@ function getSlotCardClasses(status: string | null | undefined): string {
   return 'border-sky-300 bg-sky-50/95 text-sky-950 hover:border-sky-400 hover:bg-sky-100/80';
 }
 
+function isIffaFollowUpOrder(
+  order?: {
+    source_system?: string | null;
+    clinical_indication?: string | null;
+  } | null
+): boolean {
+  if (!order) return false;
+  return (
+    order.source_system === 'IFFA_FOLLOW_UP' ||
+    (order.clinical_indication || '').includes('[Source Case:')
+  );
+}
+
 type UnscheduledSortKey =
   | 'priority'
   | 'accession'
@@ -256,6 +269,25 @@ function defaultArrivalComparator(
 export default function SchedulePage() {
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
+  const targetProposalIdRef = useRef<number | null>(null);
+  const targetRecordIdRef = useRef<string | null>(null);
+  const autoOpenedProposalRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const dateParam = params.get('date');
+    if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+      setSelectedDate(dateParam);
+    }
+    const propIdParam = params.get('proposalId');
+    if (propIdParam && /^\d+$/.test(propIdParam)) {
+      targetProposalIdRef.current = Number(propIdParam);
+    }
+    const recIdParam = params.get('recordId');
+    if (recIdParam) {
+      targetRecordIdRef.current = recIdParam.trim();
+    }
+  }, []);
   const [scheduleData, setScheduleData] = useState<ScheduleResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
@@ -721,17 +753,40 @@ export default function SchedulePage() {
     return TIME_SLOTS;
   }, [modTime]);
 
-  function openAiReviewModal(proposal: AiScheduleProposal) {
-    setReviewProposal(proposal);
-    setModifyMode(false);
-    setModDate(proposal.proposed_date || selectedDate || todayStr);
-    setModTime((proposal.proposed_time || '09:00').slice(0, 5));
-    setModRoom(proposal.proposed_room || '');
-    setModAeTitle(proposal.proposed_ae_title || '');
-    setDecisionNotes('');
-    setAiModalError(null);
-    setAuditTraceOpen(false);
-  }
+  const openAiReviewModal = useCallback(
+    (proposal: AiScheduleProposal) => {
+      setReviewProposal(proposal);
+      setModifyMode(false);
+      setModDate(proposal.proposed_date || selectedDate || todayStr);
+      setModTime((proposal.proposed_time || '09:00').slice(0, 5));
+      setModRoom(proposal.proposed_room || '');
+      setModAeTitle(proposal.proposed_ae_title || '');
+      setDecisionNotes('');
+      setAiModalError(null);
+      setAuditTraceOpen(false);
+    },
+    [selectedDate, todayStr]
+  );
+
+  useEffect(() => {
+    if (autoOpenedProposalRef.current || aiProposals.length === 0) return;
+    const pid = targetProposalIdRef.current;
+    const rid = targetRecordIdRef.current;
+    if (pid === null && !rid) return;
+
+    const matched = aiProposals.find(
+      (p) =>
+        (pid !== null && p.id === pid) ||
+        (rid !== null && p.record_id === rid)
+    );
+    if (matched) {
+      autoOpenedProposalRef.current = true;
+      if (matched.proposed_date && matched.proposed_date !== selectedDate) {
+        setSelectedDate(matched.proposed_date);
+      }
+      openAiReviewModal(matched);
+    }
+  }, [aiProposals, openAiReviewModal, selectedDate]);
 
   function selectAlternativeSlot(alt: AiScheduleSlotOption) {
     setModDate(alt.date);
@@ -1130,6 +1185,11 @@ export default function SchedulePage() {
                     <span className="rounded bg-purple-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
                       AI · {p.confidence_score}%
                     </span>
+                    {isIffaFollowUpOrder(p.order) && (
+                      <span className="rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-bold text-teal-800 ring-1 ring-teal-300">
+                        IFFA Follow-Up
+                      </span>
+                    )}
                     <span className="font-mono font-bold text-purple-950">
                       {p.accession_number}
                     </span>
@@ -1310,11 +1370,16 @@ export default function SchedulePage() {
                         <p className="font-mono text-[11px] text-slate-500">{o.mrn}</p>
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <ModalityBadge modality={o.modality} />
                           <span className="font-medium text-slate-800">
                             {o.requested_procedure_description}
                           </span>
+                          {isIffaFollowUpOrder(o) && (
+                            <span className="rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-bold text-teal-800 ring-1 ring-teal-300">
+                              IFFA Follow-Up
+                            </span>
+                          )}
                         </div>
                         {o.clinical_indication && (
                           <p className="mt-0.5 max-w-xs truncate text-[11px] text-slate-500">
@@ -1702,10 +1767,17 @@ export default function SchedulePage() {
                                     <span className="font-mono text-[10px] opacity-80">
                                       {p.accession_number}
                                     </span>
-                                    <span className="inline-flex items-center gap-1 rounded bg-purple-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                                      <Sparkles className="h-2.5 w-2.5" />
-                                      AI · Confirm
-                                    </span>
+                                    <div className="flex items-center gap-1">
+                                      {isIffaFollowUpOrder(p.order) && (
+                                        <span className="rounded bg-teal-50 px-1 py-0.5 text-[9px] font-bold text-teal-800 ring-1 ring-teal-300">
+                                          IFFA Follow-Up
+                                        </span>
+                                      )}
+                                      <span className="inline-flex items-center gap-1 rounded bg-purple-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                        <Sparkles className="h-2.5 w-2.5" />
+                                        AI · Confirm
+                                      </span>
+                                    </div>
                                   </div>
                                 </button>
                               ))}
